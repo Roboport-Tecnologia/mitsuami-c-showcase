@@ -71,7 +71,7 @@ static const Example containers[] = {
 };
 
 static const Example windows[] = {
-    {"Toolbar", NULL, "the window's toolbar (ToolbarItem)"},
+    {"Toolbar", page_toolbar, NULL},
     {"Menus", page_menus, NULL},
     {"Context menu", page_context_menu, NULL},
     {"Popover", page_popover, NULL},
