@@ -28,12 +28,12 @@ typedef struct {
 static const Example controls[] = {
     {"Button", page_button, NULL},
     {"Checkbox", page_checkbox, NULL},
-    {"Switch", NULL, "not ported yet"},
-    {"Slider", NULL, "not ported yet"},
-    {"Number input", NULL, "not ported yet"},
-    {"Colour well", NULL, "not ported yet"},
-    {"Select", NULL, "not ported yet"},
-    {"Radio group", NULL, "not ported yet"},
+    {"Switch", page_switch, NULL},
+    {"Slider", page_slider, NULL},
+    {"Number input", page_number_input, NULL},
+    {"Colour well", page_color_well, NULL},
+    {"Select", page_select, NULL},
+    {"Radio group", page_radio_group, NULL},
     {"Menu button", NULL, "not ported yet"},
     {"Split button", NULL, "not ported yet"},
 };

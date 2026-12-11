@@ -168,6 +168,25 @@ uint32_t ui_select(const char *label, const char *const *options, size_t count, 
     return id;
 }
 
+size_t ui_split(char *text, const char **out, size_t max)
+{
+    size_t n = 0;
+    for (char *part = text; part && n < max;) {
+        char *comma = strchr(part, ',');
+        if (comma)
+            *comma = '\0';
+        while (*part == ' ')
+            part++;
+        char *end = part + strlen(part);
+        while (end > part && end[-1] == ' ')
+            *--end = '\0';
+        if (*part)
+            out[n++] = part;
+        part = comma ? comma + 1 : NULL;
+    }
+    return n;
+}
+
 const char *ui_event_text(const MitsuamiEvent *event, char *buf, size_t size)
 {
     size_t n = event->text_len < size - 1 ? event->text_len : size - 1;

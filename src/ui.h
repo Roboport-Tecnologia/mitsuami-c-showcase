@@ -58,6 +58,10 @@ void ui_set_index(uint32_t id, ptrdiff_t index);
 void ui_set_strings(uint32_t id, uint32_t prop, const char *const *values, size_t count);
 void ui_on(uint32_t id, ui_handler handler, void *user);
 
+/* Splits comma-separated text into trimmed, non-empty options, in place:
+   up to `max` of them into `out`. Returns how many. */
+size_t ui_split(char *text, const char **out, size_t max);
+
 /* An event's text, NUL-terminated in `buf`. */
 const char *ui_event_text(const MitsuamiEvent *event, char *buf, size_t size);
 
