@@ -258,6 +258,25 @@ static void list_moved(void *user, uint32_t list, const MitsuamiStr *keys, size_
     (void)to_len;
 }
 
+/* The keys as C strings, for the page's `moved`. */
+static void moving_list_moved(void *user, uint32_t list, const MitsuamiStr *keys, size_t count, uint32_t to,
+                              const uint8_t *to_key, size_t to_len)
+{
+    const UiMovingList *spec = user;
+    static char buf[64][256];
+    const char *names[64];
+    if (count > 64)
+        count = 64;
+    for (size_t i = 0; i < count; i++) {
+        snprintf(buf[i], sizeof buf[i], "%.*s", (int)keys[i].len, (const char *)keys[i].ptr);
+        names[i] = buf[i];
+    }
+    char target[256];
+    snprintf(target, sizeof target, "%.*s", (int)to_len, (const char *)to_key);
+    if (spec->moved)
+        spec->moved(spec->list.user, list, names, count, to, target);
+}
+
 uint32_t ui_list(const UiList *spec)
 {
     MitsuamiListCallbacks callbacks;
@@ -267,6 +286,22 @@ uint32_t ui_list(const UiList *spec)
     callbacks.selection_changed = list_selection_changed;
     callbacks.activated = list_activated;
     callbacks.moved = list_moved;
+    callbacks.user = (void *)spec;
+    return ui_node(mitsuami_create_list(callbacks), "list");
+}
+
+uint32_t ui_moving_list(const UiMovingList *spec)
+{
+    MitsuamiListCallbacks callbacks;
+    memset(&callbacks, 0, sizeof callbacks);
+    callbacks.build_row = list_build_row;
+    callbacks.release_row = list_release_row;
+    callbacks.selection_changed = list_selection_changed;
+    callbacks.activated = list_activated;
+    callbacks.moved = moving_list_moved;
+    callbacks.moves = spec->moves;
+    callbacks.still = 1;
+    /* The list's own callbacks read the UiList it starts with. */
     callbacks.user = (void *)spec;
     return ui_node(mitsuami_create_list(callbacks), "list");
 }

@@ -54,5 +54,6 @@ uint32_t page_shortcuts(void);
 uint32_t page_menus(void);
 uint32_t page_focus(void);
 uint32_t page_trash(void);
+uint32_t page_row_moves(void);
 
 #endif

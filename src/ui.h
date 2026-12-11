@@ -81,6 +81,20 @@ typedef struct {
 } UiList;
 
 uint32_t ui_list(const UiList *spec);
+
+/* A list whose rows the user drags to move: `moves` is where they can be
+   dropped (1 onto rows, 2 between rows, both or-ed), and `moved` gets the
+   rows' keys and where: `to` 0 onto `to_key`, 1 before it, 2 at the end.
+   The list shows nothing moved until the app sets its keys again. Rows
+   don't animate in where the platform would (WinUI), so a moved row just
+   takes its place. */
+typedef struct {
+    UiList list;
+    uint32_t moves;
+    void (*moved)(void *user, uint32_t list, const char *const *keys, size_t count, uint32_t to, const char *to_key);
+} UiMovingList;
+
+uint32_t ui_moving_list(const UiMovingList *spec);
 void ui_list_set_keys(uint32_t list, const char *const *keys, size_t count);
 /* The selected keys, NUL-terminated copies in `buf`, pointed to by `out`;
    returns how many. */

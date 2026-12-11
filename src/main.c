@@ -60,7 +60,7 @@ static const Example containers[] = {
     {"Group", page_group, NULL},
     {"Separator", page_separator, NULL},
     {"List", page_list, NULL},
-    {"Moving rows", NULL, "not ported yet"},
+    {"Moving rows", page_row_moves, NULL},
     {"Table", page_table, NULL},
     {"Tree", page_tree, NULL},
     {"Scroll view", page_scroll_view, NULL},
