@@ -2,7 +2,7 @@
    - a spinner running and one stopped: stopped, it shows nothing but keeps
      its place;
    - a playground: start and stop it, or run a pretend load.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: a 32 px size request on GTK. */
 
 #include "pages.h"
 #include "ui.h"
@@ -93,9 +93,29 @@ static uint32_t playground(void)
     return section;
 }
 
+static void size_request(void *user, void *widget)
+{
+    (void)user;
+    void (*request)(void *, int, int);
+    *(void **)&request = ui_gtk_function("gtk_widget_set_size_request");
+    request(widget, 32, 32);
+}
+
+static uint32_t platform_option(void)
+{
+    uint32_t section = ui_section("A platform option");
+    uint32_t tweaked = spinner("Tweaked", true);
+    bool gtk = ui_gtk_function("gtk_widget_set_size_request") != NULL;
+    if (gtk)
+        ui_check(mitsuami_set_native_tweak(tweaked, size_request, NULL), "native tweak");
+    ui_add(section, beside(spinner("Plain", true), ui_text("Plain")), beside(tweaked, ui_text("Tweaked")),
+           ui_caption(gtk ? "GTK: a 32 px size request, as GNOME shows a page that's loading." : "This port sets it on GTK only."), 0);
+    return section;
+}
+
 uint32_t page_spinner(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), 0);
+    ui_add(page, gallery(), playground(), platform_option(), 0);
     return page;
 }

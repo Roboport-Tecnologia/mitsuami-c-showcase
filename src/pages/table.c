@@ -9,7 +9,8 @@
    - the lane is drawn by the app, as a Git client draws its commit graph:
      a line through every row and a dot in the kind's colour. Its cells
      fill their rows, so the line joins from row to row.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: GTK's column separators, on this page's one
+     table rather than a second one, as the Rust page has. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -302,7 +303,11 @@ uint32_t page_table(void)
            ui_button("Scroll to last", play_event, (void *)SCROLL), ui_text("Select several"), several, 0);
     play.caption = ui_caption("");
     show();
-    ui_add(section, buttons, play.table, play.caption, 0);
+    bool gtk = ui_gtk_set_int(play.table, "gtk_column_view_set_show_column_separators", 1);
+    ui_add(section, buttons, play.table, play.caption,
+           ui_caption(gtk ? "A platform option, GTK: show-column-separators draws a line between columns."
+                          : "A platform option: this port sets one on GTK only."),
+           0);
     ui_add(page, section, 0);
     return page;
 }

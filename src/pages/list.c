@@ -3,7 +3,7 @@
    - a playground: add and remove rows, select one or several (a switch
      changes the selection mode), activate one (double-click or Return),
      and scroll to the last.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: GTK's separators between rows. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -174,9 +174,18 @@ static uint32_t playground(void)
     return section;
 }
 
+static uint32_t platform_option(void)
+{
+    uint32_t section = ui_section("A platform option");
+    uint32_t list = fruit_list(2);
+    bool gtk = ui_gtk_set_int(list, "gtk_list_view_set_show_separators", 1);
+    ui_add(section, list, ui_caption(gtk ? "GTK: show-separators draws a line between rows." : "This port sets it on GTK only."), 0);
+    return section;
+}
+
 uint32_t page_list(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), 0);
+    ui_add(page, gallery(), playground(), platform_option(), 0);
     return page;
 }

@@ -379,7 +379,7 @@ uint32_t ui_section(const char *title)
 }
 
 /* GTK's function `name`, or NULL without GTK. */
-static void *gtk_function(const char *name)
+void *ui_gtk_function(const char *name)
 {
 #if defined(__unix__) && !defined(__APPLE__)
     static void *process;
@@ -395,13 +395,13 @@ static void *gtk_function(const char *name)
 static void add_class(void *user, void *widget)
 {
     void (*add)(void *, const char *);
-    *(void **)&add = gtk_function("gtk_widget_add_css_class");
+    *(void **)&add = ui_gtk_function("gtk_widget_add_css_class");
     add(widget, user);
 }
 
 bool ui_gtk_add_class(uint32_t id, const char *css_class)
 {
-    if (!gtk_function("gtk_widget_add_css_class"))
+    if (!ui_gtk_function("gtk_widget_add_css_class"))
         return false;
     ui_check(mitsuami_set_native_tweak(id, add_class, (void *)css_class), "native tweak");
     return true;
@@ -422,7 +422,7 @@ static void set_enum(void *user, void *widget)
 bool ui_gtk_set_int(uint32_t id, const char *function, int value)
 {
     void (*set)(void *, int);
-    *(void **)&set = gtk_function(function);
+    *(void **)&set = ui_gtk_function(function);
     if (!set)
         return false;
     size_t i = 0;

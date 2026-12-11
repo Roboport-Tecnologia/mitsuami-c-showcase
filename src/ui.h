@@ -75,6 +75,8 @@ void ui_set_menu(uint32_t id, const MitsuamiMenuEntry *entries, size_t count);
    doesn't build against GTK. Elsewhere, and with the Qt build, they do
    nothing. True if GTK is there. */
 bool ui_gtk_add_class(uint32_t id, const char *css_class);
+/* GTK's function `name`, or NULL without GTK: for a page's own tweak. */
+void *ui_gtk_function(const char *name);
 /* Calls GTK's `function(widget, value)`, a setter taking an int, an enum
    or a gboolean. */
 bool ui_gtk_set_int(uint32_t id, const char *function, int value);

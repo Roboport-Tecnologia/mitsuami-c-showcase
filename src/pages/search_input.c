@@ -6,7 +6,7 @@
      its own editing, to move through the fruit listed beside it;
    - a playground: what's typed next to what was searched for, with
      switches to search only on Return and to turn the field off.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: GTK's search delay. */
 
 #include <ctype.h>
 #include <stdio.h>
@@ -287,9 +287,48 @@ static uint32_t playground(void)
     return section;
 }
 
+static struct {
+    unsigned plain, tweaked;
+    uint32_t caption;
+} delay;
+
+static void show_searches(void)
+{
+    char text[64];
+    snprintf(text, sizeof text, "Searches: %u plain, %u tweaked", delay.plain, delay.tweaked);
+    ui_set_text(delay.caption, MITSUAMI_TEXT_PROP_TEXT, text);
+}
+
+static void counted(void *user, uint32_t node, const MitsuamiEvent *event)
+{
+    (void)node;
+    if (event->kind != MITSUAMI_EVENT_KIND_SEARCH)
+        return;
+    (*(unsigned *)user)++;
+    show_searches();
+}
+
+static uint32_t platform_option(void)
+{
+    delay.plain = delay.tweaked = 0;
+    uint32_t section = ui_section("A platform option");
+    uint32_t plain = search_field("Plain", "Plain");
+    ui_on(plain, counted, &delay.plain);
+    uint32_t tweaked = search_field("Tweaked", "Tweaked");
+    ui_on(tweaked, counted, &delay.tweaked);
+    bool gtk = ui_gtk_set_int(tweaked, "gtk_search_entry_set_search_delay", 1000);
+    delay.caption = ui_caption("");
+    show_searches();
+    ui_add(section, plain, tweaked, delay.caption,
+           ui_caption(gtk ? "GTK: search-delay waits a second after typing stops before it searches, not 150 ms."
+                          : "This port sets it on GTK only."),
+           0);
+    return section;
+}
+
 uint32_t page_search_input(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, find_fruit(), suggest_fruit(), open_quickly(), playground(), 0);
+    ui_add(page, find_fruit(), suggest_fruit(), open_quickly(), playground(), platform_option(), 0);
     return page;
 }
