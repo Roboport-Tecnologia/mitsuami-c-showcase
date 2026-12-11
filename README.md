@@ -15,9 +15,8 @@ CMake builds libmitsuami from a checkout beside this one. To use another
 checkout, pass `-DMITSUAMI_SOURCE_DIR=<path>`. Building needs what
 libmitsuami needs: Rust, and GTK 4 on Linux.
 
-A page that isn't ported says so, and names the API the C ABI still
-lacks for it. The showcase decides which parts of the API get added
-first.
+When a page needed something the C ABI lacked, the ABI gained it: the
+showcase decided which parts of the API were added first.
 
 `scripts/capture.sh build/showcase <folder>` saves every page as a PNG.
 It runs on a private GTK Broadway display, so it's Linux only.
