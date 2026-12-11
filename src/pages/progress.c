@@ -2,7 +2,7 @@
    - bars at a few values, and one for work of unknown length;
    - a playground: set the value, or make it indeterminate, or run a
      pretend download that connects first.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: GTK's show-text. */
 
 #include <math.h>
 #include <stdio.h>
@@ -128,9 +128,19 @@ static uint32_t playground(void)
     return section;
 }
 
+static uint32_t platform_option(void)
+{
+    uint32_t section = ui_section("A platform option");
+    uint32_t tweaked = bar("Tweaked", 0.6);
+    bool gtk = ui_gtk_set_int(tweaked, "gtk_progress_bar_set_show_text", 1);
+    ui_add(section, bar("Plain", 0.6), tweaked, 0);
+    ui_add(section, ui_caption(gtk ? "GTK: show-text draws the percentage with the bar." : "This port sets it on GTK only."), 0);
+    return section;
+}
+
 uint32_t page_progress(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), 0);
+    ui_add(page, gallery(), playground(), platform_option(), 0);
     return page;
 }

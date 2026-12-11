@@ -419,7 +419,7 @@ static void set_enum(void *user, void *widget)
     setter->set(widget, setter->value);
 }
 
-bool ui_gtk_set_enum(uint32_t id, const char *function, int value)
+bool ui_gtk_set_int(uint32_t id, const char *function, int value)
 {
     void (*set)(void *, int);
     *(void **)&set = gtk_function(function);

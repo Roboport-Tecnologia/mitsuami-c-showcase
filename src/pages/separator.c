@@ -3,7 +3,7 @@
    - vertical lines between groups of buttons in a row;
    - a playground: turn a bar of buttons from a row to a column, and its
      separators with it.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: GTK's spacer class. */
 
 #include "pages.h"
 #include "ui.h"
@@ -58,9 +58,19 @@ static uint32_t playground(void)
     return section;
 }
 
+static uint32_t platform_option(void)
+{
+    uint32_t section = ui_section("A platform option");
+    uint32_t tweaked = ui_create(MITSUAMI_KIND_SEPARATOR);
+    bool gtk = ui_gtk_add_class(tweaked, "spacer");
+    ui_add(section, ui_text("Plain"), ui_create(MITSUAMI_KIND_SEPARATOR), ui_text("Tweaked"), tweaked, 0);
+    ui_add(section, ui_caption(gtk ? "GTK: the spacer class keeps the separator's room but draws nothing, as libadwaita spaces groups." : "This port sets it on GTK only."), 0);
+    return section;
+}
+
 uint32_t page_separator(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), 0);
+    ui_add(page, gallery(), playground(), platform_option(), 0);
     return page;
 }

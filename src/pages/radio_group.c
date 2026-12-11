@@ -133,7 +133,7 @@ static uint32_t platform_option(void)
     ui_check(mitsuami_set_align_items(row, 1), "align");
     uint32_t tweaked = group("Tweaked", sizes, 3, 1);
     /* GTK_ORIENTATION_HORIZONTAL: the group's GtkBox is a GtkOrientable. */
-    bool gtk = ui_gtk_set_enum(tweaked, "gtk_orientable_set_orientation", 0);
+    bool gtk = ui_gtk_set_int(tweaked, "gtk_orientable_set_orientation", 0);
     ui_add(row, labelled("Plain", group("Plain", sizes, 3, 1)), labelled("Tweaked", tweaked), 0);
     ui_add(section, row,
            ui_caption(gtk ? "GTK: a horizontal box puts the buttons side by side." : "This port sets it on GTK only."), 0);

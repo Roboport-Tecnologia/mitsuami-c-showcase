@@ -169,7 +169,7 @@ static uint32_t platform_option(void)
     uint32_t tweaked = image("Tweaked", board, 24, 12, 1);
     ui_check(mitsuami_set_size(tweaked, mitsuami_px(192), mitsuami_px(64)), "size");
     /* GTK_CONTENT_FIT_COVER */
-    bool gtk = ui_gtk_set_enum(tweaked, "gtk_picture_set_content_fit", 2);
+    bool gtk = ui_gtk_set_int(tweaked, "gtk_picture_set_content_fit", 2);
     ui_add(section, tweaked,
            ui_caption(gtk ? "GTK: content-fit cover fills the frame, cropping what doesn't fit." : "This port sets it on GTK only."),
            0);

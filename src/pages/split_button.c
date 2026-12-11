@@ -145,7 +145,7 @@ static uint32_t platform_option(void)
     ui_check(mitsuami_set_align_items(row, 2), "align");
     uint32_t tweaked = labelled_split("Tweaked");
     /* GTK_ARROW_UP, on libadwaita's AdwSplitButton. */
-    bool gtk = ui_gtk_set_enum(tweaked, "adw_split_button_set_direction", 0);
+    bool gtk = ui_gtk_set_int(tweaked, "adw_split_button_set_direction", 0);
     ui_add(row, labelled_split("Plain"), tweaked, 0);
     ui_add(section, row,
            ui_caption(gtk ? "GTK: direction up opens the popover above the button, and turns its arrow."

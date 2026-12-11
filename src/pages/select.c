@@ -3,7 +3,7 @@
      one with a long option (AppKit sizes pop-ups for their widest option,
      the others for the chosen one);
    - a playground: edit the options, choose one, turn it off.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: GTK's search in the pop-up. */
 
 #include <stdio.h>
 #include <string.h>
@@ -111,9 +111,22 @@ static uint32_t playground(void)
     return section;
 }
 
+static uint32_t platform_option(void)
+{
+    uint32_t section = ui_section("A platform option");
+    uint32_t row = ui_row(SP_LG);
+    ui_check(mitsuami_set_align_items(row, 2), "align");
+    uint32_t tweaked = ui_select("Tweaked", sizes, 3, 1);
+    bool gtk = ui_gtk_set_int(tweaked, "gtk_drop_down_set_enable_search", 1);
+    ui_add(row, ui_select("Plain", sizes, 3, 1), tweaked, 0);
+    ui_add(section, row, 0);
+    ui_add(section, ui_caption(gtk ? "GTK: enable-search puts a search entry in the pop-up: open it to see." : "This port sets it on GTK only."), 0);
+    return section;
+}
+
 uint32_t page_select(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), 0);
+    ui_add(page, gallery(), playground(), platform_option(), 0);
     return page;
 }

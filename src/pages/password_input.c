@@ -3,7 +3,7 @@
    - a playground: a new password and its confirmation, which must match
      (the confirmation has an error while they don't), and a switch to
      turn the fields off.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: GTK's peek icon. */
 
 #include <stdio.h>
 #include <string.h>
@@ -138,9 +138,22 @@ static uint32_t playground(void)
     return section;
 }
 
+static uint32_t platform_option(void)
+{
+    uint32_t section = ui_section("A platform option");
+    uint32_t plain = field(MITSUAMI_KIND_PASSWORD_INPUT, "Plain", NULL);
+    ui_set_text(plain, MITSUAMI_TEXT_PROP_VALUE, "correct horse");
+    uint32_t tweaked = field(MITSUAMI_KIND_PASSWORD_INPUT, "Tweaked", NULL);
+    ui_set_text(tweaked, MITSUAMI_TEXT_PROP_VALUE, "correct horse");
+    bool gtk = ui_gtk_set_int(tweaked, "gtk_password_entry_set_show_peek_icon", 1);
+    ui_add(section, plain, tweaked, 0);
+    ui_add(section, ui_caption(gtk ? "GTK: show-peek-icon adds the eye button that shows the password." : "This port sets it on GTK only."), 0);
+    return section;
+}
+
 uint32_t page_password_input(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, sign_in(), playground(), 0);
+    ui_add(page, sign_in(), playground(), platform_option(), 0);
     return page;
 }

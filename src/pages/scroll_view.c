@@ -3,7 +3,7 @@
      strip, and a grid that scrolls both ways;
    - a playground: hide the scroll bars (it still scrolls), and watch the
      offset as it scrolls.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: classic scroll bars on GTK. */
 
 #include <stdio.h>
 
@@ -110,9 +110,21 @@ static uint32_t playground(void)
     return section;
 }
 
+static uint32_t platform_option(void)
+{
+    uint32_t section = ui_section("A platform option");
+    uint32_t row = ui_row(SP_LG);
+    uint32_t tweaked = scroll_view(0, rows(20), 160, 120);
+    bool gtk = ui_gtk_set_int(tweaked, "gtk_scrolled_window_set_overlay_scrolling", 0);
+    ui_add(row, scroll_view(0, rows(20), 160, 120), tweaked, 0);
+    ui_add(section, row, 0);
+    ui_add(section, ui_caption(gtk ? "GTK: overlay-scrolling off gives classic scroll bars, beside the content and always shown." : "This port sets it on GTK only."), 0);
+    return section;
+}
+
 uint32_t page_scroll_view(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), 0);
+    ui_add(page, gallery(), playground(), platform_option(), 0);
     return page;
 }

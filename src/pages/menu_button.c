@@ -7,7 +7,7 @@
      item and separators. The log under it says what was chosen.
    - A menu built as it opens: Finish names the branch chosen beside it
      when the menu opens, and isn't there on main.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: GTK's direction up. */
 
 #include <stdio.h>
 
@@ -172,9 +172,27 @@ static uint32_t git_flow(void)
     return section;
 }
 
+static uint32_t platform_option(void)
+{
+    MitsuamiMenuEntry menu[] = {ui_item(1, "Disc image\xE2\x80\xA6"), ui_item(2, "Folder\xE2\x80\xA6")};
+    uint32_t section = ui_section("A platform option");
+    uint32_t row = ui_row(SP_LG);
+    ui_check(mitsuami_set_align_items(row, 2), "align");
+    uint32_t plain = ui_labelled(MITSUAMI_KIND_MENU_BUTTON, "Plain");
+    ui_set_menu(plain, menu, UI_LEN(menu));
+    uint32_t tweaked = ui_labelled(MITSUAMI_KIND_MENU_BUTTON, "Tweaked");
+    ui_set_menu(tweaked, menu, UI_LEN(menu));
+    /* GTK_ARROW_UP */
+    bool gtk = ui_gtk_set_int(tweaked, "gtk_menu_button_set_direction", 0);
+    ui_add(row, plain, tweaked, 0);
+    ui_add(section, row, 0);
+    ui_add(section, ui_caption(gtk ? "GTK: direction up opens the popover above the button, and turns its arrow." : "This port sets it on GTK only."), 0);
+    return section;
+}
+
 uint32_t page_menu_button(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, gallery(), a_machine(), git_flow(), 0);
+    ui_add(page, gallery(), a_machine(), git_flow(), platform_option(), 0);
     return page;
 }

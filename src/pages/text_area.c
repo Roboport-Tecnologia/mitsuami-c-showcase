@@ -6,7 +6,7 @@
      quarter second (a timer), and the log keeps its end in view;
    - a playground: how many lines tall it is, whether its lines wrap,
      read-only, enabled, and what the text holds.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: GTK's monospace. */
 
 #include <ctype.h>
 #include <stdio.h>
@@ -281,9 +281,26 @@ static uint32_t playground(void)
     return section;
 }
 
+static uint32_t platform_option(void)
+{
+    static const char sample[] =
+        "A line long enough to wrap, or not, as the platform sets it: recieve, teh.\nA second line.";
+    uint32_t section = ui_section("A platform option");
+    uint32_t plain = ui_create(MITSUAMI_KIND_TEXT_AREA);
+    ui_set_text(plain, MITSUAMI_TEXT_PROP_A11Y_LABEL, "Plain");
+    ui_set_text(plain, MITSUAMI_TEXT_PROP_VALUE, sample);
+    uint32_t tweaked = ui_create(MITSUAMI_KIND_TEXT_AREA);
+    ui_set_text(tweaked, MITSUAMI_TEXT_PROP_A11Y_LABEL, "Tweaked");
+    ui_set_text(tweaked, MITSUAMI_TEXT_PROP_VALUE, sample);
+    bool gtk = ui_gtk_set_int(tweaked, "gtk_text_view_set_monospace", 1);
+    ui_add(section, plain, tweaked, 0);
+    ui_add(section, ui_caption(gtk ? "GTK: monospace sets the text in the fixed-width font." : "This port sets it on GTK only."), 0);
+    return section;
+}
+
 uint32_t page_text_area(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, feedback(), build_log(), playground(), 0);
+    ui_add(page, feedback(), build_log(), playground(), platform_option(), 0);
     return page;
 }

@@ -2,7 +2,7 @@
    - spin boxes (small and large ranges, a step, disabled);
    - a playground: set the range and step, whether it's enabled and
      whether it wraps round.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: a vertical spin button on GTK. */
 
 #include <stdio.h>
 
@@ -103,9 +103,22 @@ static uint32_t playground(void)
     return section;
 }
 
+static uint32_t platform_option(void)
+{
+    uint32_t section = ui_section("A platform option");
+    uint32_t tweaked = spin("Tweaked", 1, 10, 1, 5);
+    /* GTK_ORIENTATION_VERTICAL */
+    bool gtk = ui_gtk_set_int(tweaked, "gtk_orientable_set_orientation", 1);
+    uint32_t row = ui_row(SP_MD);
+    ui_add(row, tweaked, 0);
+    ui_add(section, row, 0);
+    ui_add(section, ui_caption(gtk ? "GTK: a vertical spin button puts its buttons above and below the number." : "This port sets it on GTK only."), 0);
+    return section;
+}
+
 uint32_t page_number_input(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), 0);
+    ui_add(page, gallery(), playground(), platform_option(), 0);
     return page;
 }
