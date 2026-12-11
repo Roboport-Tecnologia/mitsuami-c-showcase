@@ -1,0 +1,36 @@
+/* The showcase's pages: each builds its page's node, in no tree yet, and
+   resets what it keeps, as the page is built again each time it's shown. */
+#ifndef SHOWCASE_PAGES_H
+#define SHOWCASE_PAGES_H
+
+#include <stdint.h>
+
+typedef uint32_t (*page_fn)(void);
+
+uint32_t page_button(void);
+uint32_t page_checkbox(void);
+uint32_t page_switch(void);
+uint32_t page_slider(void);
+uint32_t page_number_input(void);
+uint32_t page_color_well(void);
+uint32_t page_select(void);
+uint32_t page_radio_group(void);
+uint32_t page_menu_button(void);
+uint32_t page_split_button(void);
+uint32_t page_text(void);
+uint32_t page_text_input(void);
+uint32_t page_password_input(void);
+uint32_t page_search_input(void);
+uint32_t page_text_area(void);
+uint32_t page_progress(void);
+uint32_t page_spinner(void);
+uint32_t page_separator(void);
+uint32_t page_scroll_view(void);
+uint32_t page_split(void);
+uint32_t page_tabs(void);
+uint32_t page_popover(void);
+uint32_t page_tooltip(void);
+uint32_t page_context_menu(void);
+uint32_t page_hover(void);
+
+#endif

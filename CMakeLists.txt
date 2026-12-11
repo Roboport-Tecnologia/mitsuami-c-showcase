@@ -1,0 +1,23 @@
+# mitsuami's showcase in C: every example page in one window, on
+# libmitsuami. Builds libmitsuami from a checkout beside this one unless
+# MITSUAMI_SOURCE_DIR says where.
+cmake_minimum_required(VERSION 3.21)
+project(mitsuami_c_showcase LANGUAGES C)
+
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+
+set(MITSUAMI_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../libmitsuami" CACHE PATH "A libmitsuami checkout")
+add_subdirectory("${MITSUAMI_SOURCE_DIR}" libmitsuami)
+
+file(GLOB PAGES CONFIGURE_DEPENDS src/pages/*.c)
+add_executable(showcase src/main.c src/ui.c ${PAGES})
+target_include_directories(showcase PRIVATE src)
+target_link_libraries(showcase PRIVATE mitsuami::mitsuami)
+if(MSVC)
+  target_compile_options(showcase PRIVATE /W4)
+else()
+  target_compile_options(showcase PRIVATE -Wall -Wextra -pedantic)
+endif()
+mitsuami_copy_runtime(showcase)
