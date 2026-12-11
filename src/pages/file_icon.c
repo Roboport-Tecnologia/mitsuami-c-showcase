@@ -139,13 +139,13 @@ static void chosen(void *user, const MitsuamiStr *paths, size_t count)
     show_files();
 }
 
-enum { CHOOSE, SIZE, THUMBNAILS, BY_NAME };
+enum { PICK_FOLDER, PICK_SIZE, PICK_THUMBNAILS, PICK_BY_NAME };
 
 static void files_event(void *user, uint32_t node, const MitsuamiEvent *event)
 {
     (void)node;
     uintptr_t which = (uintptr_t)user;
-    if (which == CHOOSE) {
+    if (which == PICK_FOLDER) {
         if (event->kind == MITSUAMI_EVENT_KIND_CLICK)
             ui_check(mitsuami_open_file(showcase_window(), mitsuami_str("Choose Folder"), true, false,
                                         mitsuami_str(files.folder), chosen, NULL),
@@ -154,9 +154,9 @@ static void files_event(void *user, uint32_t node, const MitsuamiEvent *event)
     }
     if (event->kind != MITSUAMI_EVENT_KIND_CHANGED)
         return;
-    if (which == SIZE)
+    if (which == PICK_SIZE)
         files.size = (size_t)event->index;
-    else if (which == THUMBNAILS)
+    else if (which == PICK_THUMBNAILS)
         files.thumbnails = event->flag;
     else
         files.by_name = event->flag;
@@ -192,12 +192,12 @@ uint32_t page_file_icon(void)
     ui_set_number(files.folder_text, MITSUAMI_NUMBER_PROP_MAX_LINES, 1);
     ui_check(mitsuami_set_grow(files.folder_text, 1), "grow");
     ui_check(mitsuami_set_min_size(files.folder_text, mitsuami_px(0), mitsuami_auto()), "min size");
-    ui_add(folder_row, files.folder_text, ui_button("Choose Folder\xE2\x80\xA6", files_event, (void *)CHOOSE), 0);
+    ui_add(folder_row, files.folder_text, ui_button("Choose Folder\xE2\x80\xA6", files_event, (void *)PICK_FOLDER), 0);
 
     uint32_t options = ui_row(SP_MD);
     uint32_t size = ui_select("Size", size_names, UI_LEN(size_names), files.size);
-    ui_on(size, files_event, (void *)SIZE);
-    ui_add(options, size, labelled_switch("Thumbnails", THUMBNAILS), labelled_switch("By Name", BY_NAME), 0);
+    ui_on(size, files_event, (void *)PICK_SIZE);
+    ui_add(options, size, labelled_switch("Thumbnails", PICK_THUMBNAILS), labelled_switch("By Name", PICK_BY_NAME), 0);
 
     files.list = ui_list(&file_spec);
     ui_set_enum(files.list, MITSUAMI_ENUM_PROP_LIST_STYLE, 2);

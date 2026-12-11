@@ -15,6 +15,11 @@ file(GLOB PAGES CONFIGURE_DEPENDS src/pages/*.c)
 add_executable(showcase src/main.c src/ui.c src/assets.c src/locales.c ${PAGES})
 target_include_directories(showcase PRIVATE src)
 target_link_libraries(showcase PRIVATE mitsuami::mitsuami)
+if(WIN32)
+  # The Trash page deletes for good, where a disk has no trash, through the
+  # shell.
+  target_link_libraries(showcase PRIVATE shell32)
+endif()
 if(UNIX)
   # sin and sqrt, for pixels the pages draw.
   target_link_libraries(showcase PRIVATE m)
