@@ -5,12 +5,19 @@
      frame, and follows it.
    - A checkbox puts the window in full screen, which the platform's own way
      out also ends.
-   - The status line shows the size the surface reports and the frame rate.
+   - The status line shows the size the surface reports, the frame rate
+     and the last input.
+   - The glow follows the pointer. A click captures the pointer and the
+     keyboard, as a game or a virtual machine's window does: the mouse then
+     pans the scene, and keys the system would take come as keys.
+     Control+Alt lets go.
+   - A select picks the cursor over the surface: the arrow, none, or a
+     cross drawn here.
    Here the scene is a shader that's simple to write in C, drawn with EGL
-   and OpenGL ES on Wayland or X11. The Rust page traces a cube, stars and
-   a planet with wgpu, and takes the pointer and keyboard; the C ABI has no
-   GPU surface input yet. Elsewhere (macOS, Windows), and without EGL, the
-   page only says so. SHOWCASE_GPU_CHECK=1 prints a drawn pixel. */
+   and OpenGL ES on Wayland or X11, where the Rust page traces a cube, stars
+   and a planet with wgpu, and flies through them. Elsewhere (macOS,
+   Windows), and without EGL, the page only says so; its input still works.
+   SHOWCASE_GPU_CHECK=1 prints a drawn pixel. */
 
 #if defined(SHOWCASE_EGL)
 #define _POSIX_C_SOURCE 200809L
@@ -33,6 +40,11 @@
 static struct {
     uint32_t surface, status, full_screen;
     char size[96];
+    char input[96];
+    bool captured;
+    /* Shared with the render thread, under `lock`: where the pointer is
+       (0 to 1 across the surface), and how far the scene is panned. */
+    float pointer_x, pointer_y, pan_x, pan_y;
 #if defined(SHOWCASE_EGL)
     uint64_t handle;
     pthread_t thread;
@@ -46,14 +58,14 @@ static struct {
 static void show_status(void *user)
 {
     (void)user;
-    char text[160];
+    char text[256];
 #if defined(SHOWCASE_EGL)
     pthread_mutex_lock(&gpu.lock);
     double fps = gpu.fps;
     pthread_mutex_unlock(&gpu.lock);
-    snprintf(text, sizeof text, "%s, %.0f frames a second", gpu.size, fps);
+    snprintf(text, sizeof text, "%s, %.0f frames a second; %s", gpu.size, fps, gpu.input);
 #else
-    snprintf(text, sizeof text, "%s", gpu.size);
+    snprintf(text, sizeof text, "%s; %s", gpu.size, gpu.input);
 #endif
     if (gpu.status)
         ui_set_text(gpu.status, MITSUAMI_TEXT_PROP_TEXT, text);
@@ -73,10 +85,13 @@ static const char fragment_source[] =
     "varying vec2 uv;\n"
     "uniform float t;\n"
     "uniform vec2 size;\n"
+    "uniform vec2 pointer;\n"
+    "uniform vec2 pan;\n"
     "void main() {\n"
-    "  vec2 p = (uv - 0.5) * vec2(size.x / size.y, 1.0);\n"
+    "  vec2 aspect = vec2(size.x / size.y, 1.0);\n"
+    "  vec2 p = (uv - 0.5) * aspect + pan;\n"
     "  float v = sin(p.x * 8.0 + t) + sin(p.y * 6.0 - t * 1.3) + sin((p.x + p.y) * 5.0 + t * 0.7);\n"
-    "  vec2 c = 0.3 * vec2(cos(t * 0.6), sin(t * 0.6));\n"
+    "  vec2 c = (pointer - 0.5) * aspect + pan;\n"
     "  float glow = 0.04 / length(p - c);\n"
     "  vec3 col = 0.5 + 0.5 * cos(v + vec3(0.0, 2.1, 4.2));\n"
     "  gl_FragColor = vec4(col * 0.6 + glow, 1.0);\n"
@@ -169,6 +184,7 @@ static void *render(void *user)
     glLinkProgram(program);
     glUseProgram(program);
     GLint t = glGetUniformLocation(program, "t"), size_at = glGetUniformLocation(program, "size");
+    GLint pointer_at = glGetUniformLocation(program, "pointer"), pan_at = glGetUniformLocation(program, "pan");
     /* One triangle over the whole surface. */
     static const GLfloat triangle[] = {-1, -1, 3, -1, -1, 3};
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, triangle);
@@ -189,6 +205,11 @@ static void *render(void *user)
         glViewport(0, 0, width, height);
         glUniform1f(t, (GLfloat)(seconds() - start));
         glUniform2f(size_at, (GLfloat)width, (GLfloat)height);
+        pthread_mutex_lock(&gpu.lock);
+        /* GL's rows count up from the bottom. */
+        glUniform2f(pointer_at, gpu.pointer_x, 1.0f - gpu.pointer_y);
+        glUniform2f(pan_at, gpu.pan_x, -gpu.pan_y);
+        pthread_mutex_unlock(&gpu.lock);
         glDrawArrays(GL_TRIANGLES, 0, 3);
         /* The first frame: a hidden window gets few at the display's pace. */
         if (check && ++total == 1) {
@@ -249,6 +270,9 @@ static void stop(void)
 
 #endif
 
+static void capture(bool on);
+static void input_event(const MitsuamiSurfaceInput *input);
+
 static void surface_event(void *user, uint32_t node, const MitsuamiEvent *event)
 {
     (void)user;
@@ -263,10 +287,110 @@ static void surface_event(void *user, uint32_t node, const MitsuamiEvent *event)
         snprintf(gpu.size, sizeof gpu.size, "This page draws with EGL, on Linux");
         show_status(NULL);
 #endif
+    } else if (event->kind == MITSUAMI_EVENT_KIND_SURFACE_INPUT) {
+        input_event(event->surface_input);
+    } else if (event->kind == MITSUAMI_EVENT_KIND_POINTER_LOCK_ENDED ||
+               event->kind == MITSUAMI_EVENT_KIND_KEYBOARD_GRAB_ENDED) {
+        /* The platform let go: so does the page. */
+        if (gpu.captured)
+            capture(false);
     } else if (event->kind == MITSUAMI_EVENT_KIND_SURFACE_RESIZED) {
         snprintf(gpu.size, sizeof gpu.size, "%.0f \xC3\x97 %.0f px at %g\xC3\x97", event->x, event->y, event->number);
         show_status(NULL);
     }
+}
+
+static void lock(void)
+{
+#if defined(SHOWCASE_EGL)
+    pthread_mutex_lock(&gpu.lock);
+#endif
+}
+
+static void unlock(void)
+{
+#if defined(SHOWCASE_EGL)
+    pthread_mutex_unlock(&gpu.lock);
+#endif
+}
+
+static void capture(bool on)
+{
+    gpu.captured = on;
+    ui_set_bool(gpu.surface, MITSUAMI_BOOL_PROP_POINTER_LOCK, on);
+    ui_set_bool(gpu.surface, MITSUAMI_BOOL_PROP_KEYBOARD_GRAB, on);
+}
+
+static void input_event(const MitsuamiSurfaceInput *input)
+{
+    char code[32];
+    snprintf(code, sizeof code, "%.*s", (int)input->code.len, input->code.len ? (const char *)input->code.ptr : "");
+    switch (input->kind) {
+    case 0: /* a key */
+        snprintf(gpu.input, sizeof gpu.input, "%s %s", code, input->pressed ? "down" : "up");
+        /* Control+Alt lets go, as a virtual machine's window does. */
+        if (gpu.captured && (input->modifiers & 6) == 6)
+            capture(false);
+        break;
+    case 4: { /* the pointer moved */
+        float size[3] = {1, 1, 1};
+#if defined(SHOWCASE_EGL)
+        if (gpu.handle)
+            mitsuami_surface_size(gpu.handle, size);
+#endif
+        float scale = size[2] > 0 ? size[2] : 1;
+        lock();
+        gpu.pointer_x = size[0] > 0 ? input->x * scale / size[0] : 0.5f;
+        gpu.pointer_y = size[1] > 0 ? input->y * scale / size[1] : 0.5f;
+        unlock();
+        return;
+    }
+    case 6: /* a button */
+        snprintf(gpu.input, sizeof gpu.input, "button %u %s", input->button, input->pressed ? "down" : "up");
+        if (input->pressed && !gpu.captured)
+            capture(true);
+        break;
+    case 8: /* the locked pointer moved */
+        lock();
+        gpu.pan_x += input->x / 400.0f;
+        gpu.pan_y += input->y / 400.0f;
+        unlock();
+        snprintf(gpu.input, sizeof gpu.input, "looking %+.0f, %+.0f", input->x, input->y);
+        break;
+    case 7:
+        snprintf(gpu.input, sizeof gpu.input, "scroll %.1f, %.1f", input->x, input->y);
+        break;
+    default:
+        return;
+    }
+    show_status(NULL);
+}
+
+/* A cross, drawn here, as a game draws its own crosshair. */
+static void cross_cursor(void)
+{
+    enum { SIDE = 15 };
+    static uint8_t pixels[SIDE * SIDE * 4];
+    memset(pixels, 0, sizeof pixels);
+    for (int i = 0; i < SIDE; i++) {
+        uint8_t *across = pixels + (SIDE / 2 * SIDE + i) * 4, *down = pixels + (i * SIDE + SIDE / 2) * 4;
+        across[0] = across[1] = across[2] = across[3] = 255;
+        down[0] = down[1] = down[2] = down[3] = 255;
+    }
+    ui_check(mitsuami_set_cursor_image(gpu.surface, SIDE, SIDE, 1, pixels, sizeof pixels, SIDE / 2, SIDE / 2),
+             "cursor");
+}
+
+static void cursor_chosen(void *user, uint32_t node, const MitsuamiEvent *event)
+{
+    (void)user;
+    (void)node;
+    if (event->kind != MITSUAMI_EVENT_KIND_CHANGED)
+        return;
+    if (event->index == 2)
+        cross_cursor();
+    else
+        ui_set_enum(gpu.surface, MITSUAMI_ENUM_PROP_CURSOR, (uint32_t)event->index);
 }
 
 static void full_screen(void *user, uint32_t node, const MitsuamiEvent *event)
@@ -296,6 +420,10 @@ uint32_t page_gpu_surface(void)
     gpu.fps = 0;
 #endif
     snprintf(gpu.size, sizeof gpu.size, "Waiting for the surface");
+    snprintf(gpu.input, sizeof gpu.input, "click it to capture the pointer");
+    gpu.captured = false;
+    gpu.pointer_x = gpu.pointer_y = 0.5f;
+    gpu.pan_x = gpu.pan_y = 0;
     showcase_on_leave(leave);
     uint32_t page = ui_column(SP_MD);
     ui_padding(page, SP_XL);
@@ -304,6 +432,7 @@ uint32_t page_gpu_surface(void)
     ui_set_text(gpu.surface, MITSUAMI_TEXT_PROP_A11Y_LABEL, "Scene");
     ui_check(mitsuami_set_grow(gpu.surface, 1), "grow");
     ui_check(mitsuami_set_min_size(gpu.surface, mitsuami_px(320), mitsuami_px(240)), "min size");
+    ui_set_bool(gpu.surface, MITSUAMI_BOOL_PROP_TAKES_INPUT, true);
     ui_on(gpu.surface, surface_event, NULL);
     gpu.status = ui_caption("");
     show_status(NULL);
@@ -312,7 +441,10 @@ uint32_t page_gpu_surface(void)
     ui_on(showcase_window(), full_screen, (void *)1);
     uint32_t row = ui_row(SP_MD);
     ui_check(mitsuami_set_grow(gpu.status, 1), "grow");
-    ui_add(row, gpu.status, gpu.full_screen, 0);
+    static const char *const cursors[] = {"Arrow", "None", "Cross"};
+    uint32_t cursor = ui_select("Cursor", cursors, 3, 0);
+    ui_on(cursor, cursor_chosen, NULL);
+    ui_add(row, gpu.status, cursor, gpu.full_screen, 0);
     ui_add(page, gpu.surface, row, 0);
     return page;
 }

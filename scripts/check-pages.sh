@@ -9,11 +9,13 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-"$here/capture.sh" "$1" "$out" >/dev/null 2>&1 || { echo "the showcase failed"; exit 1; }
+log="$out/showcase.log"
+"$here/capture.sh" "$1" "$out" >"$log" 2>&1 || { echo "the showcase failed:"; grep -v Gtk-WARNING "$log" | tail -20; exit 1; }
 pages=$(grep -c '^    {"' "$here/../src/main.c")
 captured=$(ls "$out" | grep -c '\.png$')
 if [ "$captured" -ne "$pages" ]; then
-    echo "captured $captured of $pages pages"
+    echo "captured $captured of $pages pages:"
+    grep -v Gtk-WARNING "$log" | tail -20
     exit 1
 fi
 echo "all $pages pages build"
