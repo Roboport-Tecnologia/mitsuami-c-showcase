@@ -24,12 +24,16 @@ It runs on a private GTK Broadway display, so it's Linux only.
 `ctest` (from the build folder) builds every page that way and fails if
 one doesn't: a C ABI call that fails stops the showcase.
 
-All 47 pages are ported. What each leaves out is at the top of its file:
-mostly the raw platform settings, which need `Tweak`. The GPU surface page
-draws a simpler scene than the Rust page's, a shader written for EGL and
-OpenGL ES on Wayland or X11 (it needs their development files; without
-them, and on macOS and Windows, it only says so), and takes no input, which
-the C ABI doesn't hand out yet.
+All 47 pages are ported. What each leaves out is at the top of its file.
+Their "A platform option" sections set GTK's own options through
+`mitsuami_set_native_tweak`, calling GTK functions the process already
+has (`ui_gtk_add_class`, `ui_gtk_set_int`, `ui_gtk_function`), so the
+showcase doesn't build against GTK. On macOS, Windows and with the Qt
+build, they say the port sets them on GTK only; the Button page also
+sets AppKit's. The Switch page's delayed state isn't ported. The GPU
+surface page draws a simpler scene than the Rust page's, a shader written
+for EGL and OpenGL ES on Wayland or X11 (it needs their development files;
+without them, and on macOS and Windows, it only says so).
 
 `SHOWCASE_PAGE=<title>` opens the showcase on that page.
 `SHOWCASE_GPU_CHECK=1` prints the GPU surface page's status, and a pixel
