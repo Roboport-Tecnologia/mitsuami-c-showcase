@@ -50,5 +50,7 @@ uint32_t page_table(void);
 uint32_t page_tree(void);
 uint32_t page_document_tabs(void);
 uint32_t page_keys(void);
+uint32_t page_shortcuts(void);
+uint32_t page_menus(void);
 
 #endif

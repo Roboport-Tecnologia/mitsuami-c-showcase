@@ -72,7 +72,7 @@ static const Example containers[] = {
 
 static const Example windows[] = {
     {"Toolbar", NULL, "the window's toolbar (ToolbarItem)"},
-    {"Menus", NULL, "not ported yet"},
+    {"Menus", page_menus, NULL},
     {"Context menu", page_context_menu, NULL},
     {"Popover", page_popover, NULL},
     {"Tooltip", page_tooltip, NULL},
@@ -82,7 +82,7 @@ static const Example windows[] = {
 
 static const Example keyboard[] = {
     {"Keys", page_keys, NULL},
-    {"Shortcuts", NULL, "not ported yet"},
+    {"Shortcuts", page_shortcuts, NULL},
     {"Focus", NULL, "focusing a node, and selecting its text"},
 };
 
