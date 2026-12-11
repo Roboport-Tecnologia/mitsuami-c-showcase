@@ -11,6 +11,9 @@ typedef uint32_t (*page_fn)(void);
    for what it started that outlives its nodes, such as a timer. */
 void showcase_on_leave(void (*leave)(void));
 
+/* The showcase's window, for dialogs that open on it. */
+uint32_t showcase_window(void);
+
 uint32_t page_button(void);
 uint32_t page_checkbox(void);
 uint32_t page_switch(void);
@@ -39,5 +42,9 @@ uint32_t page_hover(void);
 uint32_t page_list(void);
 uint32_t page_icon(void);
 uint32_t page_group(void);
+uint32_t page_image(void);
+uint32_t page_file_icon(void);
+uint32_t page_launch(void);
+uint32_t page_file_drop(void);
 
 #endif

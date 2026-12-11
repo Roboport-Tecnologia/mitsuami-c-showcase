@@ -49,7 +49,7 @@ static const Example text[] = {
 
 static const Example images[] = {
     {"Icon", page_icon, NULL},
-    {"Image", NULL, "not ported yet"},
+    {"Image", page_image, NULL},
     {"Progress", page_progress, NULL},
     {"Spinner", page_spinner, NULL},
     {"GPU surface", NULL, "GPU surfaces (their raw window handles, input and resizing)"},
@@ -86,11 +86,11 @@ static const Example keyboard[] = {
 };
 
 static const Example files[] = {
-    {"File icon", NULL, "not ported yet"},
+    {"File icon", page_file_icon, NULL},
     {"Trash", NULL, "moving files to the trash"},
-    {"Open in another app", NULL, "not ported yet"},
+    {"Open in another app", page_launch, NULL},
     {"Dragging files out", NULL, "dragging rows out as files (RowFiles)"},
-    {"File drop", NULL, "not ported yet"},
+    {"File drop", page_file_drop, NULL},
 };
 
 #define SECTION(title, examples) {title, examples, UI_LEN(examples)}
@@ -132,6 +132,11 @@ static uint32_t placeholder(const Example *example)
         snprintf(why, sizeof why, "Not ported to C yet.");
     ui_add(page, ui_styled(example->title, 1), ui_text(why), 0);
     return page;
+}
+
+uint32_t showcase_window(void)
+{
+    return shell.window;
 }
 
 static void (*leave_page)(void);
