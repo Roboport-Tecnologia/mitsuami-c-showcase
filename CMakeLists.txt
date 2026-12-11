@@ -25,3 +25,10 @@ else()
   target_compile_options(showcase PRIVATE -Wall -Wextra -pedantic)
 endif()
 mitsuami_copy_runtime(showcase)
+
+# Every page builds: on Linux with GTK's Broadway server, `ctest`.
+find_program(BROADWAYD gtk4-broadwayd)
+if(BROADWAYD AND NOT APPLE AND NOT WIN32)
+  enable_testing()
+  add_test(NAME pages COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-pages.sh" "$<TARGET_FILE:showcase>")
+endif()
