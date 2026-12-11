@@ -5,6 +5,7 @@
 
    Pages not ported yet say what the C ABI still lacks for them. */
 
+#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -60,7 +61,7 @@ static const Example containers[] = {
     {"Separator", page_separator, NULL},
     {"List", page_list, NULL},
     {"Moving rows", NULL, "not ported yet"},
-    {"Table", NULL, "not ported yet"},
+    {"Table", page_table, NULL},
     {"Tree", NULL, "not ported yet"},
     {"Scroll view", page_scroll_view, NULL},
     {"Split", page_split, NULL},
@@ -235,6 +236,10 @@ static void capture_next(void *user)
 static void setup(void *user)
 {
     (void)user;
+    /* GTK sets the C library's locale from the environment, which gives
+       printf a decimal comma in some languages; the pages format numbers as
+       the Rust pages do, with a point. */
+    setlocale(LC_NUMERIC, "C");
     const char *title = "mitsuami showcase";
 #ifdef _WIN32
     /* NavigationView keeps its pane open from 1008 wide. */

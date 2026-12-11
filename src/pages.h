@@ -46,5 +46,6 @@ uint32_t page_image(void);
 uint32_t page_file_icon(void);
 uint32_t page_launch(void);
 uint32_t page_file_drop(void);
+uint32_t page_table(void);
 
 #endif
