@@ -168,6 +168,49 @@ uint32_t ui_select(const char *label, const char *const *options, size_t count, 
     return id;
 }
 
+MitsuamiMenuEntry ui_item_with(uint32_t id, const char *title, bool enabled, uint32_t check)
+{
+    MitsuamiMenuEntry entry;
+    memset(&entry, 0, sizeof entry);
+    entry.kind = 0;
+    entry.id = id;
+    entry.title = mitsuami_str(title);
+    entry.enabled = enabled;
+    entry.check = check;
+    return entry;
+}
+
+MitsuamiMenuEntry ui_item(uint32_t id, const char *title)
+{
+    return ui_item_with(id, title, true, 0);
+}
+
+MitsuamiMenuEntry ui_separator(void)
+{
+    MitsuamiMenuEntry entry = ui_item(0, "");
+    entry.kind = 1;
+    return entry;
+}
+
+MitsuamiMenuEntry ui_submenu(const char *title)
+{
+    MitsuamiMenuEntry entry = ui_item(0, title);
+    entry.kind = 2;
+    return entry;
+}
+
+MitsuamiMenuEntry ui_submenu_end(void)
+{
+    MitsuamiMenuEntry entry = ui_item(0, "");
+    entry.kind = 3;
+    return entry;
+}
+
+void ui_set_menu(uint32_t id, const MitsuamiMenuEntry *entries, size_t count)
+{
+    ui_check(mitsuami_set_menu(id, entries, count), "menu");
+}
+
 size_t ui_split(char *text, const char **out, size_t max)
 {
     size_t n = 0;

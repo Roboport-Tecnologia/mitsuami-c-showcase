@@ -58,6 +58,17 @@ void ui_set_index(uint32_t id, ptrdiff_t index);
 void ui_set_strings(uint32_t id, uint32_t prop, const char *const *values, size_t count);
 void ui_on(uint32_t id, ui_handler handler, void *user);
 
+/* Menu entries, as mitsuami_set_menu and mitsuami_set_context_menu take
+   them: an item (its id is what choosing it reports), a separator, and a
+   submenu's start and end. `check` is none, a check box's off or on, a
+   radio item's off or on: 0 to 4. */
+MitsuamiMenuEntry ui_item(uint32_t id, const char *title);
+MitsuamiMenuEntry ui_item_with(uint32_t id, const char *title, bool enabled, uint32_t check);
+MitsuamiMenuEntry ui_separator(void);
+MitsuamiMenuEntry ui_submenu(const char *title);
+MitsuamiMenuEntry ui_submenu_end(void);
+void ui_set_menu(uint32_t id, const MitsuamiMenuEntry *entries, size_t count);
+
 /* Splits comma-separated text into trimmed, non-empty options, in place:
    up to `max` of them into `out`. Returns how many. */
 size_t ui_split(char *text, const char **out, size_t max);

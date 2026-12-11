@@ -7,6 +7,10 @@
 
 typedef uint32_t (*page_fn)(void);
 
+/* Called once when the page being built is left, before it's destroyed:
+   for what it started that outlives its nodes, such as a timer. */
+void showcase_on_leave(void (*leave)(void));
+
 uint32_t page_button(void);
 uint32_t page_checkbox(void);
 uint32_t page_switch(void);

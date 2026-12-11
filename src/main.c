@@ -34,16 +34,16 @@ static const Example controls[] = {
     {"Colour well", page_color_well, NULL},
     {"Select", page_select, NULL},
     {"Radio group", page_radio_group, NULL},
-    {"Menu button", NULL, "not ported yet"},
-    {"Split button", NULL, "not ported yet"},
+    {"Menu button", page_menu_button, NULL},
+    {"Split button", page_split_button, NULL},
 };
 
 static const Example text[] = {
-    {"Text", NULL, "not ported yet"},
-    {"Text input", NULL, "not ported yet"},
-    {"Password input", NULL, "not ported yet"},
-    {"Search input", NULL, "not ported yet"},
-    {"Text area", NULL, "not ported yet"},
+    {"Text", page_text, NULL},
+    {"Text input", page_text_input, NULL},
+    {"Password input", page_password_input, NULL},
+    {"Search input", page_search_input, NULL},
+    {"Text area", page_text_area, NULL},
     {"Languages", NULL, "localization (Fluent sources, the app's language)"},
 };
 
@@ -134,11 +134,23 @@ static uint32_t placeholder(const Example *example)
     return page;
 }
 
+static void (*leave_page)(void);
+
+void showcase_on_leave(void (*leave)(void))
+{
+    leave_page = leave;
+}
+
 static void show(size_t index)
 {
     const Example *example = example_at(index);
     if (!example)
         return;
+    if (leave_page) {
+        void (*leave)(void) = leave_page;
+        leave_page = NULL;
+        leave();
+    }
     if (shell.shown)
         ui_check(mitsuami_destroy(shell.shown), "destroy the page");
     uint32_t body;
