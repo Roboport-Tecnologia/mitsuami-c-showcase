@@ -90,7 +90,7 @@ static const Example files[] = {
     {"File icon", page_file_icon, NULL},
     {"Trash", page_trash, NULL},
     {"Open in another app", page_launch, NULL},
-    {"Dragging files out", NULL, "dragging rows out as files (RowFiles)"},
+    {"Dragging files out", page_file_drag, NULL},
     {"File drop", page_file_drop, NULL},
 };
 
