@@ -1,5 +1,6 @@
 /* Files' icons, as mitsuami's examples/file_icon.rs:
-   - a folder's items (the home folder's to start with; Choose Folder…
+   - a folder's items (the home folder's to start with, or
+     SHOWCASE_FOLDER's; Choose Folder…
      picks another), each with the icon the platform's file manager gives
      it;
    - Size makes them larger, as a file manager's zoom does;
@@ -174,7 +175,11 @@ static uint32_t labelled_switch(const char *label, uintptr_t which)
 
 uint32_t page_file_icon(void)
 {
-    const char *home = getenv("HOME");
+    /* SHOWCASE_FOLDER=<folder>: start there, as captures do, rather than
+       in the home folder: what's in it isn't for screenshots. */
+    const char *home = getenv("SHOWCASE_FOLDER");
+    if (!home || !home[0])
+        home = getenv("HOME");
 #if defined(_WIN32)
     if (!home)
         home = getenv("USERPROFILE");

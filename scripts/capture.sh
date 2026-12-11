@@ -17,5 +17,7 @@ for _ in $(seq 50); do
     [ -S "$socket" ] && break
     sleep 0.1
 done
+# The File icon page lists this checkout, not the home folder: a few known
+# files, and nothing private in the captures.
 GDK_BACKEND=broadway BROADWAY_DISPLAY=":$display" GDK_DEBUG=no-portals \
-    SHOWCASE_CAPTURE="$out" "$showcase"
+    SHOWCASE_CAPTURE="$out" SHOWCASE_FOLDER="$(cd "$(dirname "$0")/.." && pwd)" "$showcase"

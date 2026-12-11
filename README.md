@@ -36,6 +36,8 @@ their development files; without them, and on macOS and Windows, it only
 says so).
 
 `SHOWCASE_PAGE=<title>` opens the showcase on that page.
+`SHOWCASE_FOLDER=<folder>` starts the File icon page there instead of in
+the home folder; `scripts/capture.sh` points it at this checkout.
 `SHOWCASE_GPU_CHECK=1` prints the GPU surface page's status, and a pixel
 from its first frame.
 
