@@ -14,8 +14,6 @@
 #if defined(__APPLE__)
 #include <objc/message.h>
 #include <objc/runtime.h>
-#elif defined(__unix__)
-#include <dlfcn.h>
 #endif
 
 #include "pages.h"
@@ -257,33 +255,6 @@ static void tweak(void *user, void *native)
 }
 static const char *const about =
     "AppKit: controlSize large makes a larger button, as macOS uses in sheets and onboarding.";
-#elif defined(__unix__)
-/* The showcase doesn't build against GTK: it finds GTK's function in the
-   process, where libmitsuami loaded it. With the Qt build it isn't there,
-   and the tweak does nothing. */
-static void tweak(void *user, void *native)
-{
-    (void)user;
-    static void (*add_css_class)(void *, const char *);
-    static bool looked;
-    if (!looked) {
-        looked = true;
-        void *process = dlopen(NULL, RTLD_LAZY);
-        if (process)
-            *(void **)&add_css_class = dlsym(process, "gtk_widget_add_css_class");
-    }
-    if (add_css_class)
-        add_css_class(native, "circular");
-}
-static const char *const about = "GTK: the circular style class rounds the button's ends.";
-#else
-static void tweak(void *user, void *native)
-{
-    (void)user;
-    (void)native;
-}
-static const char *const about =
-    "WinUI's CornerRadius takes COM calls this C port doesn't make: both buttons look the same here.";
 #endif
 
 static uint32_t platform_option(void)
@@ -294,7 +265,12 @@ static uint32_t platform_option(void)
     ui_set_enum(plain, MITSUAMI_ENUM_PROP_BUTTON_ROLE, 1);
     uint32_t tweaked = ui_button("Tweaked", NULL, NULL);
     ui_set_enum(tweaked, MITSUAMI_ENUM_PROP_BUTTON_ROLE, 1);
+#if defined(__APPLE__)
     ui_check(mitsuami_set_native_tweak(tweaked, tweak, NULL), "native tweak");
+#else
+    const char *about = ui_gtk_add_class(tweaked, "circular") ? "GTK: the circular style class rounds the button's ends."
+                                                              : "This port sets it on GTK and macOS only.";
+#endif
     ui_add(row, plain, tweaked, 0);
     ui_add(section, row, ui_caption(about), 0);
     return section;
