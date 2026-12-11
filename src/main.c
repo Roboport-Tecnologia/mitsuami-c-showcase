@@ -67,7 +67,7 @@ static const Example containers[] = {
     {"Split", page_split, NULL},
     {"Tabs", page_tabs, NULL},
     {"Document tabs", page_document_tabs, NULL},
-    {"Measurements", NULL, "a node's size as it changes (use_size)"},
+    {"Measurements", page_measurements, NULL},
 };
 
 static const Example windows[] = {
