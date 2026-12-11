@@ -77,7 +77,7 @@ static const Example windows[] = {
     {"Popover", page_popover, NULL},
     {"Tooltip", page_tooltip, NULL},
     {"Hover", page_hover, NULL},
-    {"Windows", NULL, "the window's props (full screen, maximized, resizable, frame)"},
+    {"Windows", page_windows, NULL},
 };
 
 static const Example keyboard[] = {
