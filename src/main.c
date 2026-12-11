@@ -83,12 +83,12 @@ static const Example windows[] = {
 static const Example keyboard[] = {
     {"Keys", page_keys, NULL},
     {"Shortcuts", page_shortcuts, NULL},
-    {"Focus", NULL, "focusing a node, and selecting its text"},
+    {"Focus", page_focus, NULL},
 };
 
 static const Example files[] = {
     {"File icon", page_file_icon, NULL},
-    {"Trash", NULL, "moving files to the trash"},
+    {"Trash", page_trash, NULL},
     {"Open in another app", page_launch, NULL},
     {"Dragging files out", NULL, "dragging rows out as files (RowFiles)"},
     {"File drop", page_file_drop, NULL},
