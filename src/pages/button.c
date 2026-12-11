@@ -2,9 +2,10 @@
    - every role in every style, and disabled;
    - a playground: pick the role, style, label and whether it's enabled;
    - a suggested action, prominent but not taking Return;
-   - toggle buttons, which stay pressed until clicked again.
-   Not here yet: icons in colours of their own (the C ABI has no icon
-   colour) and a raw platform setting (no Tweak in the C ABI). */
+   - toggle buttons, which stay pressed until clicked again;
+   - icons in colours of their own, as a bookmark picker has them: only the
+     icon takes the colour, the caption and bezel stay the platform's.
+   Not here yet: a raw platform setting (no Tweak in the C ABI). */
 
 #include <stdio.h>
 
@@ -184,9 +185,60 @@ static uint32_t toggles(void)
     return section;
 }
 
+#define BOOKMARK UI_ICON("bookmark.fill", "user-bookmarks-symbolic", "\xEE\xA2\xA4")
+
+static uint32_t picked_text;
+
+static void picked(void *user, uint32_t node, const MitsuamiEvent *event)
+{
+    (void)node;
+    if (event->kind != MITSUAMI_EVENT_KIND_CLICK)
+        return;
+    char text[64];
+    snprintf(text, sizeof text, "Bookmark: %s", (const char *)user);
+    ui_set_text(picked_text, MITSUAMI_TEXT_PROP_TEXT, text);
+}
+
+static void icon_color(uint32_t id, uint32_t rgb)
+{
+    ui_check(mitsuami_set_color(id, MITSUAMI_COLOR_PROP_TEXT_COLOR, 9, (uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8),
+                                (uint8_t)rgb, 255),
+             "colour");
+}
+
+/* A bookmark per colour, as a Git client's bookmark picker: the icon takes
+   the colour, the rest of the button stays the platform's. */
+static uint32_t icon_colors(void)
+{
+    static const struct {
+        const char *name;
+        uint32_t rgb;
+    } colors[] = {{"Red", 0xe63c3c}, {"Orange", 0xf0961e}, {"Green", 0x32aa50}, {"Blue", 0x3278e6}};
+    uint32_t section = ui_section("Icon colours");
+    uint32_t row = ui_row(SP_SM);
+    for (size_t i = 0; i < UI_LEN(colors); i++) {
+        uint32_t button = ui_button(colors[i].name, picked, (void *)colors[i].name);
+        ui_set_text(button, MITSUAMI_TEXT_PROP_ICON, BOOKMARK);
+        ui_set_bool(button, MITSUAMI_BOOL_PROP_ICON_ONLY, true);
+        ui_set_enum(button, MITSUAMI_ENUM_PROP_BUTTON_STYLE, 2);
+        icon_color(button, colors[i].rgb);
+        ui_add(row, button, 0);
+    }
+    picked_text = ui_text("Bookmark: None");
+    ui_add(row, picked_text, 0);
+    uint32_t starred = ui_labelled(MITSUAMI_KIND_TOGGLE_BUTTON, "Bookmarked");
+    ui_set_text(starred, MITSUAMI_TEXT_PROP_ICON, BOOKMARK);
+    ui_set_bool(starred, MITSUAMI_BOOL_PROP_CHECKED, true);
+    icon_color(starred, 0xf0961e);
+    uint32_t starred_row = ui_row(SP_MD);
+    ui_add(starred_row, starred, 0);
+    ui_add(section, row, starred_row, 0);
+    return section;
+}
+
 uint32_t page_button(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), suggested(), toggles(), 0);
+    ui_add(page, gallery(), playground(), suggested(), toggles(), icon_colors(), 0);
     return page;
 }

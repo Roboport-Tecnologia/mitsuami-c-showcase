@@ -37,5 +37,7 @@ uint32_t page_tooltip(void);
 uint32_t page_context_menu(void);
 uint32_t page_hover(void);
 uint32_t page_list(void);
+uint32_t page_icon(void);
+uint32_t page_group(void);
 
 #endif

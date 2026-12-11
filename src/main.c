@@ -48,7 +48,7 @@ static const Example text[] = {
 };
 
 static const Example images[] = {
-    {"Icon", NULL, "not ported yet"},
+    {"Icon", page_icon, NULL},
     {"Image", NULL, "not ported yet"},
     {"Progress", page_progress, NULL},
     {"Spinner", page_spinner, NULL},
@@ -56,7 +56,7 @@ static const Example images[] = {
 };
 
 static const Example containers[] = {
-    {"Group", NULL, "the Group widget"},
+    {"Group", page_group, NULL},
     {"Separator", page_separator, NULL},
     {"List", page_list, NULL},
     {"Moving rows", NULL, "not ported yet"},
