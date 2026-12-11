@@ -50,21 +50,21 @@ static const Example text[] = {
 static const Example images[] = {
     {"Icon", NULL, "not ported yet"},
     {"Image", NULL, "not ported yet"},
-    {"Progress", NULL, "not ported yet"},
-    {"Spinner", NULL, "not ported yet"},
+    {"Progress", page_progress, NULL},
+    {"Spinner", page_spinner, NULL},
     {"GPU surface", NULL, "GPU surfaces (their raw window handles, input and resizing)"},
 };
 
 static const Example containers[] = {
     {"Group", NULL, "the Group widget"},
-    {"Separator", NULL, "not ported yet"},
+    {"Separator", page_separator, NULL},
     {"List", NULL, "not ported yet"},
     {"Moving rows", NULL, "not ported yet"},
     {"Table", NULL, "not ported yet"},
     {"Tree", NULL, "not ported yet"},
-    {"Scroll view", NULL, "not ported yet"},
-    {"Split", NULL, "not ported yet"},
-    {"Tabs", NULL, "not ported yet"},
+    {"Scroll view", page_scroll_view, NULL},
+    {"Split", page_split, NULL},
+    {"Tabs", page_tabs, NULL},
     {"Document tabs", NULL, "not ported yet"},
     {"Measurements", NULL, "a node's size as it changes (use_size)"},
 };
