@@ -35,7 +35,9 @@ static void show_machines(void)
 
 static void set_status(const char *text)
 {
-    snprintf(bar.status, sizeof bar.status, "%s", text);
+    /* Copying the buffer onto itself is undefined (glibc empties it). */
+    if (text != bar.status)
+        snprintf(bar.status, sizeof bar.status, "%s", text);
     ui_set_text(bar.status_text, MITSUAMI_TEXT_PROP_TEXT, text);
     ui_set_text(bar.status_text, MITSUAMI_TEXT_PROP_TOOLTIP, text);
 }
