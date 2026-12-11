@@ -69,6 +69,23 @@ MitsuamiMenuEntry ui_submenu(const char *title);
 MitsuamiMenuEntry ui_submenu_end(void);
 void ui_set_menu(uint32_t id, const MitsuamiMenuEntry *entries, size_t count);
 
+/* A list: the platform's own list control, which asks for a row's node
+   by its key as it shows the row. Keys are strings, unique in the list,
+   NUL-terminated here. The spec must outlive the list: pages keep it in a
+   static. Unused callbacks may be NULL. */
+typedef struct {
+    uint32_t (*build_row)(void *user, uint32_t list, const char *key);
+    void (*selection_changed)(void *user, uint32_t list);
+    void (*activated)(void *user, uint32_t list, const char *key);
+    void *user;
+} UiList;
+
+uint32_t ui_list(const UiList *spec);
+void ui_list_set_keys(uint32_t list, const char *const *keys, size_t count);
+/* The selected keys, NUL-terminated copies in `buf`, pointed to by `out`;
+   returns how many. */
+size_t ui_list_selected(uint32_t list, char *buf, size_t size, const char **out, size_t max);
+
 /* Splits comma-separated text into trimmed, non-empty options, in place:
    up to `max` of them into `out`. Returns how many. */
 size_t ui_split(char *text, const char **out, size_t max);

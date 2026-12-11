@@ -58,7 +58,7 @@ static const Example images[] = {
 static const Example containers[] = {
     {"Group", NULL, "the Group widget"},
     {"Separator", page_separator, NULL},
-    {"List", NULL, "not ported yet"},
+    {"List", page_list, NULL},
     {"Moving rows", NULL, "not ported yet"},
     {"Table", NULL, "not ported yet"},
     {"Tree", NULL, "not ported yet"},
@@ -72,10 +72,10 @@ static const Example containers[] = {
 static const Example windows[] = {
     {"Toolbar", NULL, "the window's toolbar (ToolbarItem)"},
     {"Menus", NULL, "not ported yet"},
-    {"Context menu", NULL, "not ported yet"},
-    {"Popover", NULL, "not ported yet"},
-    {"Tooltip", NULL, "not ported yet"},
-    {"Hover", NULL, "not ported yet"},
+    {"Context menu", page_context_menu, NULL},
+    {"Popover", page_popover, NULL},
+    {"Tooltip", page_tooltip, NULL},
+    {"Hover", page_hover, NULL},
     {"Windows", NULL, "the window's props (full screen, maximized, resizable, frame)"},
 };
 

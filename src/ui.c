@@ -211,6 +211,92 @@ void ui_set_menu(uint32_t id, const MitsuamiMenuEntry *entries, size_t count)
     ui_check(mitsuami_set_menu(id, entries, count), "menu");
 }
 
+static uint32_t list_build_row(void *user, uint32_t list, const uint8_t *key, size_t len)
+{
+    const UiList *spec = user;
+    char buf[256];
+    size_t n = len < sizeof buf - 1 ? len : sizeof buf - 1;
+    memcpy(buf, key, n);
+    buf[n] = '\0';
+    return spec->build_row ? spec->build_row(spec->user, list, buf) : 0;
+}
+
+static void list_release_row(void *user, uint32_t list, uint32_t row)
+{
+    (void)user;
+    (void)list;
+    (void)row;
+}
+
+static void list_selection_changed(void *user, uint32_t list)
+{
+    const UiList *spec = user;
+    if (spec->selection_changed)
+        spec->selection_changed(spec->user, list);
+}
+
+static void list_activated(void *user, uint32_t list, const uint8_t *key, size_t len)
+{
+    const UiList *spec = user;
+    char buf[256];
+    size_t n = len < sizeof buf - 1 ? len : sizeof buf - 1;
+    memcpy(buf, key, n);
+    buf[n] = '\0';
+    if (spec->activated)
+        spec->activated(spec->user, list, buf);
+}
+
+static void list_moved(void *user, uint32_t list, const MitsuamiStr *keys, size_t count, uint32_t to,
+                       const uint8_t *to_key, size_t to_len)
+{
+    (void)user;
+    (void)list;
+    (void)keys;
+    (void)count;
+    (void)to;
+    (void)to_key;
+    (void)to_len;
+}
+
+uint32_t ui_list(const UiList *spec)
+{
+    MitsuamiListCallbacks callbacks;
+    memset(&callbacks, 0, sizeof callbacks);
+    callbacks.build_row = list_build_row;
+    callbacks.release_row = list_release_row;
+    callbacks.selection_changed = list_selection_changed;
+    callbacks.activated = list_activated;
+    callbacks.moved = list_moved;
+    callbacks.user = (void *)spec;
+    return ui_node(mitsuami_create_list(callbacks), "list");
+}
+
+void ui_list_set_keys(uint32_t list, const char *const *keys, size_t count)
+{
+    MitsuamiStr strs[256];
+    if (count > UI_LEN(strs))
+        count = UI_LEN(strs);
+    for (size_t i = 0; i < count; i++)
+        strs[i] = mitsuami_str(keys[i]);
+    ui_check(mitsuami_list_set_keys(list, strs, count), "list keys");
+}
+
+size_t ui_list_selected(uint32_t list, char *buf, size_t size, const char **out, size_t max)
+{
+    size_t count = mitsuami_list_selected_count(list), n = 0, used = 0;
+    for (size_t i = 0; i < count && n < max; i++) {
+        const uint8_t *key;
+        size_t len = mitsuami_list_selected_key(list, i, &key);
+        if (used + len + 1 > size)
+            break;
+        memcpy(buf + used, key, len);
+        buf[used + len] = '\0';
+        out[n++] = buf + used;
+        used += len + 1;
+    }
+    return n;
+}
+
 size_t ui_split(char *text, const char **out, size_t max)
 {
     size_t n = 0;
