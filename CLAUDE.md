@@ -17,5 +17,10 @@ mitsuami's Rust showcase, page by page, in C99 on libmitsuami
   built again each time it's shown.
 - Check a page by eye: `scripts/capture.sh build/showcase <folder>`, then
   look at `<folder>/NN.png` (NN is the page's place in the sidebar).
-- Builds clean with `-Wall -Wextra -pedantic`.
+- Builds clean with `-Wall -Wextra -pedantic`, with GCC and clang;
+  `scripts/check-windows.sh` compiles every file for Windows (MinGW), for
+  the `_WIN32` paths. Nothing has run on macOS or Windows.
+- `SHOWCASE_PAGE=<title>` opens the showcase on a page. To click through
+  the whole window, run it on a Broadway display and drive
+  `http://127.0.0.1:<8080 + display>` with Playwright by coordinates.
 - Commits: imperative, plain subjects. Tags are signed.
