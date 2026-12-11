@@ -53,7 +53,7 @@ static const Example images[] = {
     {"Image", page_image, NULL},
     {"Progress", page_progress, NULL},
     {"Spinner", page_spinner, NULL},
-    {"GPU surface", NULL, "GPU surfaces (their raw window handles, input and resizing)"},
+    {"GPU surface", page_gpu_surface, NULL},
 };
 
 static const Example containers[] = {
@@ -112,6 +112,7 @@ static struct {
     uint32_t content;
     /* The scroll view the shown page is in. */
     uint32_t shown;
+    uint32_t sidebar;
 } shell;
 
 static const Example *example_at(size_t index)
@@ -253,8 +254,16 @@ static void setup(void *user)
     /* No least height: the page's scroll view would grow past the window
        instead of scrolling. */
     ui_check(mitsuami_set_min_size(shell.content, mitsuami_auto(), mitsuami_px(0)), "min size");
-    ui_add(shell.window, make_sidebar(), shell.content, 0);
-    show(0);
+    shell.sidebar = make_sidebar();
+    ui_add(shell.window, shell.sidebar, shell.content, 0);
+    /* SHOWCASE_PAGE=<title>: start on that page. */
+    size_t first = 0;
+    const char *wanted = getenv("SHOWCASE_PAGE");
+    for (size_t i = 0; wanted && example_at(i); i++)
+        if (strcmp(example_at(i)->title, wanted) == 0)
+            first = i;
+    ui_set_index(shell.sidebar, (ptrdiff_t)first);
+    show(first);
     capture.folder = getenv("SHOWCASE_CAPTURE");
     if (capture.folder) {
         for (size_t s = 0; s < UI_LEN(sections); s++)

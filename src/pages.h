@@ -60,5 +60,6 @@ uint32_t page_toolbar(void);
 uint32_t page_windows(void);
 uint32_t page_measurements(void);
 uint32_t page_languages(void);
+uint32_t page_gpu_surface(void);
 
 #endif

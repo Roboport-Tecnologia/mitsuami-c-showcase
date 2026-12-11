@@ -24,10 +24,16 @@ It runs on a private GTK Broadway display, so it's Linux only.
 `ctest` (from the build folder) builds every page that way and fails if
 one doesn't: a C ABI call that fails stops the showcase.
 
-46 of the 47 pages are ported. The GPU surface page still needs the C ABI
-to hand out a surface's raw window handles and its input. What each page
-leaves out is at the top of its file: mostly the raw platform settings,
-which need `Tweak`.
+All 47 pages are ported. What each leaves out is at the top of its file:
+mostly the raw platform settings, which need `Tweak`. The GPU surface page
+draws a simpler scene than the Rust page's, a shader written for EGL and
+OpenGL ES on Wayland or X11 (it needs their development files; without
+them, and on macOS and Windows, it only says so), and takes no input, which
+the C ABI doesn't hand out yet.
+
+`SHOWCASE_PAGE=<title>` opens the showcase on that page.
+`SHOWCASE_GPU_CHECK=1` prints the GPU surface page's status, and a pixel
+from its first frame.
 
 ## License
 
