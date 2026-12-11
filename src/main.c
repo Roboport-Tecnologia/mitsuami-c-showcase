@@ -206,6 +206,7 @@ static struct {
 } capture;
 
 static void capture_next(void *user);
+static void capture_shown(void *user);
 
 static void captured(void *user, bool ok)
 {
@@ -226,10 +227,17 @@ static void capture_next(void *user)
         ui_check(mitsuami_destroy(shell.window), "close");
         return;
     }
-    size_t index = capture.next++;
-    show(index);
+    show(capture.next++);
+    /* Qt's capture grabs the scene as it stands, before the page just
+       shown is drawn: give it a moment. */
+    ui_check(mitsuami_set_timer(50, false, capture_shown, NULL) != 0, "timer");
+}
+
+static void capture_shown(void *user)
+{
+    (void)user;
     char path[1024];
-    snprintf(path, sizeof path, "%s/%02zu.png", capture.folder, index);
+    snprintf(path, sizeof path, "%s/%02zu.png", capture.folder, capture.next - 1);
     MitsuamiStr p = mitsuami_str(path);
     ui_check(mitsuami_capture_png(shell.window, p, captured, NULL), "capture");
 }
