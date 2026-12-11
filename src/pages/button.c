@@ -5,9 +5,18 @@
    - toggle buttons, which stay pressed until clicked again;
    - icons in colours of their own, as a bookmark picker has them: only the
      icon takes the colour, the caption and bezel stay the platform's.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting, past the semantic props, through
+     mitsuami_set_native_tweak: GTK's circular style class, AppKit's large
+     control size. */
 
 #include <stdio.h>
+
+#if defined(__APPLE__)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#elif defined(__unix__)
+#include <dlfcn.h>
+#endif
 
 #include "pages.h"
 #include "ui.h"
@@ -236,9 +245,64 @@ static uint32_t icon_colors(void)
     return section;
 }
 
+/* The platform's own setting for a button, past what mitsuami's props
+   say. It runs after the button's other props and again when they
+   change, so it has to be idempotent. */
+#if defined(__APPLE__)
+static void tweak(void *user, void *native)
+{
+    (void)user;
+    /* NSControlSizeLarge: as macOS has buttons in sheets and onboarding. */
+    ((void (*)(void *, SEL, unsigned long))objc_msgSend)(native, sel_registerName("setControlSize:"), 3);
+}
+static const char *const about =
+    "AppKit: controlSize large makes a larger button, as macOS uses in sheets and onboarding.";
+#elif defined(__unix__)
+/* The showcase doesn't build against GTK: it finds GTK's function in the
+   process, where libmitsuami loaded it. With the Qt build it isn't there,
+   and the tweak does nothing. */
+static void tweak(void *user, void *native)
+{
+    (void)user;
+    static void (*add_css_class)(void *, const char *);
+    static bool looked;
+    if (!looked) {
+        looked = true;
+        void *process = dlopen(NULL, RTLD_LAZY);
+        if (process)
+            *(void **)&add_css_class = dlsym(process, "gtk_widget_add_css_class");
+    }
+    if (add_css_class)
+        add_css_class(native, "circular");
+}
+static const char *const about = "GTK: the circular style class rounds the button's ends.";
+#else
+static void tweak(void *user, void *native)
+{
+    (void)user;
+    (void)native;
+}
+static const char *const about =
+    "WinUI's CornerRadius takes COM calls this C port doesn't make: both buttons look the same here.";
+#endif
+
+static uint32_t platform_option(void)
+{
+    uint32_t section = ui_section("A platform option");
+    uint32_t row = ui_row(SP_MD);
+    uint32_t plain = ui_button("Default", NULL, NULL);
+    ui_set_enum(plain, MITSUAMI_ENUM_PROP_BUTTON_ROLE, 1);
+    uint32_t tweaked = ui_button("Tweaked", NULL, NULL);
+    ui_set_enum(tweaked, MITSUAMI_ENUM_PROP_BUTTON_ROLE, 1);
+    ui_check(mitsuami_set_native_tweak(tweaked, tweak, NULL), "native tweak");
+    ui_add(row, plain, tweaked, 0);
+    ui_add(section, row, ui_caption(about), 0);
+    return section;
+}
+
 uint32_t page_button(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), suggested(), toggles(), icon_colors(), 0);
+    ui_add(page, gallery(), playground(), suggested(), toggles(), icon_colors(), platform_option(), 0);
     return page;
 }
