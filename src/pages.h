@@ -59,5 +59,6 @@ uint32_t page_file_drag(void);
 uint32_t page_toolbar(void);
 uint32_t page_windows(void);
 uint32_t page_measurements(void);
+uint32_t page_languages(void);
 
 #endif

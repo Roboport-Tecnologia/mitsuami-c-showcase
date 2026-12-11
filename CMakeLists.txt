@@ -12,7 +12,7 @@ set(MITSUAMI_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../libmitsuami" CACHE PATH 
 add_subdirectory("${MITSUAMI_SOURCE_DIR}" libmitsuami)
 
 file(GLOB PAGES CONFIGURE_DEPENDS src/pages/*.c)
-add_executable(showcase src/main.c src/ui.c src/assets.c ${PAGES})
+add_executable(showcase src/main.c src/ui.c src/assets.c src/locales.c ${PAGES})
 target_include_directories(showcase PRIVATE src)
 target_link_libraries(showcase PRIVATE mitsuami::mitsuami)
 if(UNIX)

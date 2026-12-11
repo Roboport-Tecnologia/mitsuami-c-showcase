@@ -60,7 +60,7 @@ static void stop(void)
 {
     for (size_t i = 0; i < 2; i++)
         if (measure.observers[i])
-            mitsuami_unobserve_size(measure.observers[i]);
+            mitsuami_unobserve(measure.observers[i]);
     measure.observers[0] = measure.observers[1] = 0;
 }
 

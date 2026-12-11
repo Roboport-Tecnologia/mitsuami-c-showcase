@@ -45,7 +45,7 @@ static const Example text[] = {
     {"Password input", page_password_input, NULL},
     {"Search input", page_search_input, NULL},
     {"Text area", page_text_area, NULL},
-    {"Languages", NULL, "localization (Fluent sources, the app's language)"},
+    {"Languages", page_languages, NULL},
 };
 
 static const Example images[] = {
