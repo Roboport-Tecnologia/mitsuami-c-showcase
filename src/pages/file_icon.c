@@ -94,7 +94,7 @@ static void list_folder(void)
 /* Keys carry the options, so the rows are built again when they change. */
 static void show_files(void)
 {
-    static char keys[MAX_FILES][16];
+    static char keys[MAX_FILES][48];
     const char *key_ptrs[MAX_FILES];
     for (size_t i = 0; i < files.count; i++) {
         snprintf(keys[i], sizeof keys[i], "%zu:%zu%d%d", i, files.size, files.thumbnails, files.by_name);
