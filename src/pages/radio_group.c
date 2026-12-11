@@ -2,7 +2,7 @@
    - a few groups: none chosen, one chosen, and disabled;
    - a playground: edit the options, choose one, clear the choice, turn it
      off.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: a horizontal box on GTK. */
 
 #include <stdio.h>
 
@@ -126,9 +126,23 @@ static uint32_t playground(void)
     return section;
 }
 
+static uint32_t platform_option(void)
+{
+    uint32_t section = ui_section("A platform option");
+    uint32_t row = ui_row(SP_XL);
+    ui_check(mitsuami_set_align_items(row, 1), "align");
+    uint32_t tweaked = group("Tweaked", sizes, 3, 1);
+    /* GTK_ORIENTATION_HORIZONTAL: the group's GtkBox is a GtkOrientable. */
+    bool gtk = ui_gtk_set_enum(tweaked, "gtk_orientable_set_orientation", 0);
+    ui_add(row, labelled("Plain", group("Plain", sizes, 3, 1)), labelled("Tweaked", tweaked), 0);
+    ui_add(section, row,
+           ui_caption(gtk ? "GTK: a horizontal box puts the buttons side by side." : "This port sets it on GTK only."), 0);
+    return section;
+}
+
 uint32_t page_radio_group(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), 0);
+    ui_add(page, gallery(), playground(), platform_option(), 0);
     return page;
 }

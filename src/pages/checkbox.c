@@ -2,7 +2,7 @@
    - unchecked, checked and mixed, then the same disabled;
    - a playground: its label, checked, mixed and enabled;
    - a box that checks the others, mixed while only some are.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: GTK's selection-mode style class. */
 
 #include "pages.h"
 #include "ui.h"
@@ -146,9 +146,22 @@ static uint32_t select_all(void)
     return section;
 }
 
+static uint32_t platform_option(void)
+{
+    uint32_t section = ui_section("A platform option");
+    uint32_t row = ui_row(SP_LG);
+    uint32_t tweaked = checkbox("Tweaked", true, false, true);
+    bool gtk = ui_gtk_add_class(tweaked, "selection-mode");
+    ui_add(row, checkbox("Plain", true, false, true), tweaked, 0);
+    ui_add(section, row,
+           ui_caption(gtk ? "GTK: the selection-mode style class, which themes draw as a round check." : "This port sets it on GTK only; here it looks like the plain one."),
+           0);
+    return section;
+}
+
 uint32_t page_checkbox(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), select_all(), 0);
+    ui_add(page, gallery(), playground(), select_all(), platform_option(), 0);
     return page;
 }

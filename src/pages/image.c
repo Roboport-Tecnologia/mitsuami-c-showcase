@@ -4,7 +4,7 @@
    - live pixels: an image the app draws again as a slider moves, as a
      preview does;
    - a playground: fit a picture into a frame of another shape.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: GTK's content-fit cover. */
 
 #include <math.h>
 #include <stdio.h>
@@ -160,9 +160,25 @@ static uint32_t playground(void)
     return section;
 }
 
+static uint32_t platform_option(void)
+{
+    static uint8_t board[24 * 12 * 4];
+    const uint8_t dark[4] = {30, 30, 30, 255}, yellow[4] = {250, 200, 40, 255};
+    checkerboard(board, 24, 12, 4, dark, yellow);
+    uint32_t section = ui_section("A platform option");
+    uint32_t tweaked = image("Tweaked", board, 24, 12, 1);
+    ui_check(mitsuami_set_size(tweaked, mitsuami_px(192), mitsuami_px(64)), "size");
+    /* GTK_CONTENT_FIT_COVER */
+    bool gtk = ui_gtk_set_enum(tweaked, "gtk_picture_set_content_fit", 2);
+    ui_add(section, tweaked,
+           ui_caption(gtk ? "GTK: content-fit cover fills the frame, cropping what doesn't fit." : "This port sets it on GTK only."),
+           0);
+    return section;
+}
+
 uint32_t page_image(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, gallery(), live(), playground(), 0);
+    ui_add(page, gallery(), live(), playground(), platform_option(), 0);
     return page;
 }

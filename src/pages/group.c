@@ -4,8 +4,7 @@
      content moves up into the room the heading had.
    - The CD drive's group has padding of the app's, on top of the
      platform's margins.
-   Not here yet: a raw platform setting on the last group (no Tweak in the
-   C ABI); the group says so instead. */
+   - a raw platform setting on the last group: GTK's activatable class. */
 
 #include "pages.h"
 #include "ui.h"
@@ -64,7 +63,10 @@ uint32_t page_group(void)
            ui_labelled(MITSUAMI_KIND_CHECKBOX, "Pause in the background"), 0);
 
     uint32_t option = group(2);
-    ui_add(option, ui_text("A raw platform setting needs Tweak, which the C ABI doesn't have yet."), 0);
+    bool gtk = ui_gtk_add_class(option, "activatable");
+    ui_add(option, ui_text(gtk ? "GTK: the activatable class highlights the card under the pointer."
+                               : "This port sets it on GTK only."),
+           0);
 
     ui_add(page, show_row, cd, machine, option, 0);
     return page;

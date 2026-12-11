@@ -5,7 +5,7 @@
    - A rebase stopped at a commit: Continue applies the next one; its menu
      commits the message typed as the commit to edit (only once there's
      one), skips the commit, or aborts.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: GTK's direction up. */
 
 #include <stdio.h>
 #include <string.h>
@@ -130,9 +130,33 @@ static uint32_t a_rebase(void)
     return section;
 }
 
+static uint32_t labelled_split(const char *label)
+{
+    MitsuamiMenuEntry menu[] = {ui_item(1, "Folder\xE2\x80\xA6"), ui_item(2, "Disc image\xE2\x80\xA6")};
+    uint32_t id = ui_labelled(MITSUAMI_KIND_SPLIT_BUTTON, label);
+    ui_set_menu(id, menu, UI_LEN(menu));
+    return id;
+}
+
+static uint32_t platform_option(void)
+{
+    uint32_t section = ui_section("A platform option");
+    uint32_t row = ui_row(SP_LG);
+    ui_check(mitsuami_set_align_items(row, 2), "align");
+    uint32_t tweaked = labelled_split("Tweaked");
+    /* GTK_ARROW_UP, on libadwaita's AdwSplitButton. */
+    bool gtk = ui_gtk_set_enum(tweaked, "adw_split_button_set_direction", 0);
+    ui_add(row, labelled_split("Plain"), tweaked, 0);
+    ui_add(section, row,
+           ui_caption(gtk ? "GTK: direction up opens the popover above the button, and turns its arrow."
+                          : "This port sets it on GTK only."),
+           0);
+    return section;
+}
+
 uint32_t page_split_button(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, gallery(), a_rebase(), 0);
+    ui_add(page, gallery(), a_rebase(), platform_option(), 0);
     return page;
 }

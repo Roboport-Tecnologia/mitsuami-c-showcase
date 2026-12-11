@@ -5,6 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__unix__) && !defined(__APPLE__)
+#include <dlfcn.h>
+#endif
+
 void ui_check(bool ok, const char *what)
 {
     if (ok)
@@ -372,4 +376,64 @@ uint32_t ui_section(const char *title)
     uint32_t id = ui_column(SP_MD);
     ui_add(id, ui_heading(title), 0);
     return id;
+}
+
+/* GTK's function `name`, or NULL without GTK. */
+static void *gtk_function(const char *name)
+{
+#if defined(__unix__) && !defined(__APPLE__)
+    static void *process;
+    if (!process)
+        process = dlopen(NULL, RTLD_LAZY);
+    return process ? dlsym(process, name) : NULL;
+#else
+    (void)name;
+    return NULL;
+#endif
+}
+
+static void add_class(void *user, void *widget)
+{
+    void (*add)(void *, const char *);
+    *(void **)&add = gtk_function("gtk_widget_add_css_class");
+    add(widget, user);
+}
+
+bool ui_gtk_add_class(uint32_t id, const char *css_class)
+{
+    if (!gtk_function("gtk_widget_add_css_class"))
+        return false;
+    ui_check(mitsuami_set_native_tweak(id, add_class, (void *)css_class), "native tweak");
+    return true;
+}
+
+/* The setters pages use: a page made again finds its own. */
+static struct setter {
+    void (*set)(void *, int);
+    int value;
+} setters[16];
+
+static void set_enum(void *user, void *widget)
+{
+    const struct setter *setter = user;
+    setter->set(widget, setter->value);
+}
+
+bool ui_gtk_set_enum(uint32_t id, const char *function, int value)
+{
+    void (*set)(void *, int);
+    *(void **)&set = gtk_function(function);
+    if (!set)
+        return false;
+    size_t i = 0;
+    while (i < UI_LEN(setters) && setters[i].set && !(setters[i].set == set && setters[i].value == value))
+        i++;
+    if (i == UI_LEN(setters)) {
+        fprintf(stderr, "showcase: more than %zu GTK setters\n", UI_LEN(setters));
+        abort();
+    }
+    setters[i].set = set;
+    setters[i].value = value;
+    ui_check(mitsuami_set_native_tweak(id, set_enum, &setters[i]), "native tweak");
+    return true;
 }
