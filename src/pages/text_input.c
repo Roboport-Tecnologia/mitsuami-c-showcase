@@ -5,7 +5,7 @@
      what's typed isn't one, the message under it;
    - a playground: type, change the placeholder, say what it's for, make it
      read-only or turn it off, press Return to submit.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: a search icon in GTK's entry. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -192,9 +192,33 @@ static uint32_t playground(void)
     return section;
 }
 
+static void search_icon(void *user, void *entry)
+{
+    (void)user;
+    void (*set_icon)(void *, int, const char *);
+    *(void **)&set_icon = ui_gtk_function("gtk_entry_set_icon_from_icon_name");
+    /* GTK_ENTRY_ICON_PRIMARY */
+    set_icon(entry, 0, "system-search-symbolic");
+}
+
+static uint32_t platform_option(void)
+{
+    uint32_t section = ui_section("A platform option");
+    uint32_t plain = field("Plain", NULL);
+    ui_set_text(plain, MITSUAMI_TEXT_PROP_PLACEHOLDER, "Plain");
+    uint32_t tweaked = field("Tweaked", NULL);
+    ui_set_text(tweaked, MITSUAMI_TEXT_PROP_PLACEHOLDER, "Tweaked");
+    bool gtk = ui_gtk_function("gtk_entry_set_icon_from_icon_name") != NULL;
+    if (gtk)
+        ui_check(mitsuami_set_native_tweak(tweaked, search_icon, NULL), "native tweak");
+    ui_add(section, plain, tweaked,
+           ui_caption(gtk ? "GTK: an entry can show icons at either end; this one a search icon." : "This port sets it on GTK only."), 0);
+    return section;
+}
+
 uint32_t page_text_input(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, gallery(), checked(), playground(), 0);
+    ui_add(page, gallery(), checked(), playground(), platform_option(), 0);
     return page;
 }

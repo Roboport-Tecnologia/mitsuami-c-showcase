@@ -2,7 +2,7 @@
    - colour wells (a few colours, disabled);
    - a playground: pick a colour, or set one from the app (which reports
      nothing), and turn the well off.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: the colour dialog's title on GTK. */
 
 #include <stdio.h>
 
@@ -104,9 +104,35 @@ static uint32_t playground(void)
     return section;
 }
 
+static void dialog_title(void *user, void *button)
+{
+    (void)user;
+    void *(*get_dialog)(void *);
+    void (*set_title)(void *, const char *);
+    *(void **)&get_dialog = ui_gtk_function("gtk_color_dialog_button_get_dialog");
+    *(void **)&set_title = ui_gtk_function("gtk_color_dialog_set_title");
+    void *dialog = get_dialog(button);
+    if (dialog)
+        set_title(dialog, "Pick a Highlight");
+}
+
+static uint32_t platform_option(void)
+{
+    uint32_t section = ui_section("A platform option");
+    uint32_t tweaked = well("Highlight", 0xffb900);
+    bool gtk = ui_gtk_function("gtk_color_dialog_button_get_dialog") != NULL;
+    if (gtk)
+        ui_check(mitsuami_set_native_tweak(tweaked, dialog_title, NULL), "native tweak");
+    uint32_t row = ui_row(SP_MD);
+    ui_add(row, tweaked, 0);
+    ui_add(section, row,
+           ui_caption(gtk ? "GTK: the colour dialog takes the app's title: open it to see." : "This port sets it on GTK only."), 0);
+    return section;
+}
+
 uint32_t page_color_well(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), 0);
+    ui_add(page, gallery(), playground(), platform_option(), 0);
     return page;
 }

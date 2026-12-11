@@ -3,7 +3,7 @@
    - a playground: a paragraph at a width and a line limit, in a colour, a
      weight, italics and an alignment, left to right or right to left;
    - selectable text, which can be selected and copied.
-   Not here yet: a raw platform setting (no Tweak in the C ABI). */
+   - a raw platform setting: Pango's underline on GTK. */
 
 #include <stdio.h>
 
@@ -153,9 +153,45 @@ static uint32_t selectables(void)
     return section;
 }
 
+static void underline(void *user, void *label)
+{
+    (void)user;
+    void *(*list_new)(void);
+    void *(*underline_new)(int);
+    void (*insert)(void *, void *);
+    void (*set_attributes)(void *, void *);
+    void (*unref)(void *);
+    *(void **)&list_new = ui_gtk_function("pango_attr_list_new");
+    *(void **)&underline_new = ui_gtk_function("pango_attr_underline_new");
+    *(void **)&insert = ui_gtk_function("pango_attr_list_insert");
+    *(void **)&set_attributes = ui_gtk_function("gtk_label_set_attributes");
+    *(void **)&unref = ui_gtk_function("pango_attr_list_unref");
+    void *attributes = list_new();
+    /* PANGO_UNDERLINE_SINGLE; the list takes the attribute. */
+    insert(attributes, underline_new(1));
+    set_attributes(label, attributes);
+    unref(attributes);
+}
+
+static uint32_t platform_option(void)
+{
+    uint32_t section = ui_section("A platform option");
+    uint32_t plain = ui_text("Plain text, as the tweak shows it");
+    ui_set_number(plain, MITSUAMI_NUMBER_PROP_MAX_LINES, 1);
+    uint32_t tweaked = ui_text("Tweaked text, as the tweak shows it");
+    ui_set_number(tweaked, MITSUAMI_NUMBER_PROP_MAX_LINES, 1);
+    bool gtk = ui_gtk_function("gtk_label_set_attributes") && ui_gtk_function("pango_attr_underline_new");
+    if (gtk)
+        ui_check(mitsuami_set_native_tweak(tweaked, underline, NULL), "native tweak");
+    ui_add(section, plain, tweaked,
+           ui_caption(gtk ? "GTK: Pango attributes style runs of the text, here all of it underlined." : "This port sets it on GTK only."),
+           0);
+    return section;
+}
+
 uint32_t page_text(void)
 {
     uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), selectables(), 0);
+    ui_add(page, gallery(), playground(), selectables(), platform_option(), 0);
     return page;
 }
