@@ -4,13 +4,20 @@
 # treat as a bug) stops the run, and its PNG and the ones after it are
 # missing. Linux, with GTK's Broadway server.
 #
-#   scripts/check-pages.sh <showcase binary>
+#   scripts/check-pages.sh [--qt] <showcase binary>
+#
+# --qt: for a showcase built on Qt, on Qt's offscreen platform.
 set -eu
+qt=
+if [ "$1" = --qt ]; then
+    qt=--qt
+    shift
+fi
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 log="$out/showcase.log"
-"$here/capture.sh" "$1" "$out" >"$log" 2>&1 || { echo "the showcase failed:"; grep -v Gtk-WARNING "$log" | tail -20; exit 1; }
+"$here/capture.sh" $qt "$1" "$out" >"$log" 2>&1 || { echo "the showcase failed:"; grep -v Gtk-WARNING "$log" | tail -20; exit 1; }
 pages=$(grep -c '^    {"' "$here/../src/main.c")
 captured=$(ls "$out" | grep -c '\.png$')
 if [ "$captured" -ne "$pages" ]; then

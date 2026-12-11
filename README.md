@@ -24,6 +24,10 @@ It runs on a private GTK Broadway display, so it's Linux only.
 `ctest` (from the build folder) builds every page that way and fails if
 one doesn't: a C ABI call that fails stops the showcase.
 
+Built on Qt (`-DMITSUAMI_KDE=ON`), the same runs use Qt's offscreen
+platform instead: `scripts/capture.sh --qt build/showcase shots`, and
+`ctest` does that on its own.
+
 All 47 pages are ported. What each leaves out is at the top of its file.
 Their "A platform option" sections set GTK's own options through
 `mitsuami_set_native_tweak`, calling GTK functions the process already
