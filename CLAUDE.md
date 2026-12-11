@@ -15,8 +15,17 @@ mitsuami's Rust showcase, page by page, in C99 on libmitsuami
 - `src/ui.c` holds small helpers over the ABI. Pages keep their state in
   file-level statics and reset them when they're built, since a page is
   built again each time it's shown.
+- A page's "A platform option" sets the GTK option the Rust page's GTK
+  tweak sets, through `mitsuami_set_native_tweak`: `ui_gtk_add_class`,
+  `ui_gtk_set_int`, or a tweak of its own calling `ui_gtk_function`'s
+  pointers. Look GTK up in the process rather than build against it, and
+  say "GTK only" where it isn't there. A tweak runs again after each prop
+  change: keep it idempotent.
+- A native tweak is also a probe: hand it a function that prints the
+  widget's tree or size, to see what GTK made of a node.
 - Check a page by eye: `scripts/capture.sh build/showcase <folder>`, then
   look at `<folder>/NN.png` (NN is the page's place in the sidebar).
+  Captures are cut at the window's height: look at a page's end live.
 - Builds clean with `-Wall -Wextra -pedantic`, with GCC and clang;
   `scripts/check-windows.sh` compiles every file for Windows (MinGW), for
   the `_WIN32` paths. Nothing has run on macOS or Windows.
