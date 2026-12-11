@@ -27,8 +27,8 @@ static uint32_t pane(float min_width, float min_height)
     uint32_t id = ui_column(SP_NONE);
     MitsuamiLength p = mitsuami_px(12);
     ui_check(mitsuami_set_padding(id, p, p, p, p), "padding");
-    ui_check(mitsuami_set_min_size(id, min_width ? mitsuami_px(min_width) : mitsuami_auto(),
-                                   min_height ? mitsuami_px(min_height) : mitsuami_auto()),
+    ui_check(mitsuami_set_min_size(id, min_width > 0 ? mitsuami_px(min_width) : mitsuami_auto(),
+                                   min_height > 0 ? mitsuami_px(min_height) : mitsuami_auto()),
              "min size");
     return id;
 }
