@@ -66,7 +66,7 @@ static const Example containers[] = {
     {"Scroll view", page_scroll_view, NULL},
     {"Split", page_split, NULL},
     {"Tabs", page_tabs, NULL},
-    {"Document tabs", NULL, "not ported yet"},
+    {"Document tabs", page_document_tabs, NULL},
     {"Measurements", NULL, "a node's size as it changes (use_size)"},
 };
 
@@ -81,7 +81,7 @@ static const Example windows[] = {
 };
 
 static const Example keyboard[] = {
-    {"Keys", NULL, "not ported yet"},
+    {"Keys", page_keys, NULL},
     {"Shortcuts", NULL, "not ported yet"},
     {"Focus", NULL, "focusing a node, and selecting its text"},
 };

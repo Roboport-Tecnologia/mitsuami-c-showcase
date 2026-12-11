@@ -48,5 +48,7 @@ uint32_t page_launch(void);
 uint32_t page_file_drop(void);
 uint32_t page_table(void);
 uint32_t page_tree(void);
+uint32_t page_document_tabs(void);
+uint32_t page_keys(void);
 
 #endif
