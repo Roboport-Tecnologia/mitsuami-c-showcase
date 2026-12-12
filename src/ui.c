@@ -396,7 +396,8 @@ static void add_class(void *user, void *widget)
 {
     void (*add)(void *, const char *);
     *(void **)&add = ui_gtk_function("gtk_widget_add_css_class");
-    add(widget, user);
+    if (add)
+        add(widget, user);
 }
 
 bool ui_gtk_add_class(uint32_t id, const char *css_class)
