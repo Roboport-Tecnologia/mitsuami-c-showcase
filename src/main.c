@@ -228,9 +228,10 @@ static void capture_next(void *user)
         return;
     }
     show(capture.next++);
-    /* Qt's capture grabs the scene as it stands, before the page just
-       shown is drawn: give it a moment. */
-    ui_check(mitsuami_set_timer(50, false, capture_shown, NULL) != 0, "timer");
+    /* Qt lays a page out, and makes lists' and trees' rows, after it's
+       shown: give it a moment, or the capture has empty lists (50 ms was
+       too short for them). */
+    ui_check(mitsuami_set_timer(200, false, capture_shown, NULL) != 0, "timer");
 }
 
 static void capture_shown(void *user)
