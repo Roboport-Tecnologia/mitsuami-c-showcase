@@ -1,9 +1,7 @@
 /* Every example in one window, as mitsuami's Rust showcase
    (examples/showcase) has them: the window's sidebar lists the examples,
    and the page chosen beside it is built from C. Leaving a page destroys
-   it, and the page keeps nothing once it's gone.
-
-   Pages not ported yet say what the C ABI still lacks for them. */
+   it, and the page keeps nothing once it's gone. */
 
 #include <locale.h>
 #include <stdio.h>
@@ -16,8 +14,6 @@
 typedef struct {
     const char *title;
     page_fn build;
-    /* Why it isn't built yet, while `build` is NULL. */
-    const char *missing;
 } Example;
 
 typedef struct {
@@ -27,71 +23,71 @@ typedef struct {
 } Section;
 
 static const Example controls[] = {
-    {"Button", page_button, NULL},
-    {"Checkbox", page_checkbox, NULL},
-    {"Switch", page_switch, NULL},
-    {"Slider", page_slider, NULL},
-    {"Number input", page_number_input, NULL},
-    {"Colour well", page_color_well, NULL},
-    {"Select", page_select, NULL},
-    {"Radio group", page_radio_group, NULL},
-    {"Menu button", page_menu_button, NULL},
-    {"Split button", page_split_button, NULL},
+    {"Button", page_button},
+    {"Checkbox", page_checkbox},
+    {"Switch", page_switch},
+    {"Slider", page_slider},
+    {"Number input", page_number_input},
+    {"Colour well", page_color_well},
+    {"Select", page_select},
+    {"Radio group", page_radio_group},
+    {"Menu button", page_menu_button},
+    {"Split button", page_split_button},
 };
 
 static const Example text[] = {
-    {"Text", page_text, NULL},
-    {"Text input", page_text_input, NULL},
-    {"Password input", page_password_input, NULL},
-    {"Search input", page_search_input, NULL},
-    {"Text area", page_text_area, NULL},
-    {"Languages", page_languages, NULL},
+    {"Text", page_text},
+    {"Text input", page_text_input},
+    {"Password input", page_password_input},
+    {"Search input", page_search_input},
+    {"Text area", page_text_area},
+    {"Languages", page_languages},
 };
 
 static const Example images[] = {
-    {"Icon", page_icon, NULL},
-    {"Image", page_image, NULL},
-    {"Progress", page_progress, NULL},
-    {"Spinner", page_spinner, NULL},
-    {"GPU surface", page_gpu_surface, NULL},
+    {"Icon", page_icon},
+    {"Image", page_image},
+    {"Progress", page_progress},
+    {"Spinner", page_spinner},
+    {"GPU surface", page_gpu_surface},
 };
 
 static const Example containers[] = {
-    {"Group", page_group, NULL},
-    {"Separator", page_separator, NULL},
-    {"List", page_list, NULL},
-    {"Moving rows", page_row_moves, NULL},
-    {"Table", page_table, NULL},
-    {"Tree", page_tree, NULL},
-    {"Scroll view", page_scroll_view, NULL},
-    {"Split", page_split, NULL},
-    {"Tabs", page_tabs, NULL},
-    {"Document tabs", page_document_tabs, NULL},
-    {"Measurements", page_measurements, NULL},
+    {"Group", page_group},
+    {"Separator", page_separator},
+    {"List", page_list},
+    {"Moving rows", page_row_moves},
+    {"Table", page_table},
+    {"Tree", page_tree},
+    {"Scroll view", page_scroll_view},
+    {"Split", page_split},
+    {"Tabs", page_tabs},
+    {"Document tabs", page_document_tabs},
+    {"Measurements", page_measurements},
 };
 
 static const Example windows[] = {
-    {"Toolbar", page_toolbar, NULL},
-    {"Menus", page_menus, NULL},
-    {"Context menu", page_context_menu, NULL},
-    {"Popover", page_popover, NULL},
-    {"Tooltip", page_tooltip, NULL},
-    {"Hover", page_hover, NULL},
-    {"Windows", page_windows, NULL},
+    {"Toolbar", page_toolbar},
+    {"Menus", page_menus},
+    {"Context menu", page_context_menu},
+    {"Popover", page_popover},
+    {"Tooltip", page_tooltip},
+    {"Hover", page_hover},
+    {"Windows", page_windows},
 };
 
 static const Example keyboard[] = {
-    {"Keys", page_keys, NULL},
-    {"Shortcuts", page_shortcuts, NULL},
-    {"Focus", page_focus, NULL},
+    {"Keys", page_keys},
+    {"Shortcuts", page_shortcuts},
+    {"Focus", page_focus},
 };
 
 static const Example files[] = {
-    {"File icon", page_file_icon, NULL},
-    {"Trash", page_trash, NULL},
-    {"Open in another app", page_launch, NULL},
-    {"Dragging files out", page_file_drag, NULL},
-    {"File drop", page_file_drop, NULL},
+    {"File icon", page_file_icon},
+    {"Trash", page_trash},
+    {"Open in another app", page_launch},
+    {"Dragging files out", page_file_drag},
+    {"File drop", page_file_drop},
 };
 
 #define SECTION(title, examples) {title, examples, UI_LEN(examples)}
@@ -125,17 +121,6 @@ static const Example *example_at(size_t index)
     return NULL;
 }
 
-static uint32_t placeholder(const Example *example)
-{
-    uint32_t page = ui_page();
-    char why[256];
-    snprintf(why, sizeof why, "Not in the C showcase yet: it needs %s in the C ABI.", example->missing);
-    if (strcmp(example->missing, "not ported yet") == 0)
-        snprintf(why, sizeof why, "Not ported to C yet.");
-    ui_add(page, ui_styled(example->title, 1), ui_text(why), 0);
-    return page;
-}
-
 uint32_t showcase_window(void)
 {
     return shell.window;
@@ -163,7 +148,7 @@ static void show(size_t index)
     uint32_t body;
     shell.shown = ui_node(mitsuami_create_scroll_view(0, &body), "scroll view");
     ui_check(mitsuami_set_grow(shell.shown, 1), "grow");
-    ui_add(body, example->build ? example->build() : placeholder(example), 0);
+    ui_add(body, example->build(), 0);
     ui_add(shell.content, shell.shown, 0);
 }
 

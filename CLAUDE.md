@@ -10,8 +10,8 @@ mitsuami's Rust showcase, page by page, in C99 on libmitsuami
 - When a page needs something the C ABI lacks, add it to mitsuami-ffi
   (`../mitsuami`, branch `c-api`): follow mitsuami's CLAUDE.md, add a test
   in `tests/ffi.rs`, regenerate the header, and update its row in
-  `docs/ARCHITECTURE.md`. Otherwise leave the page as a placeholder that
-  names what's missing.
+  `docs/ARCHITECTURE.md`. A page waits until the ABI has what it needs:
+  there's no placeholder page.
 - `src/ui.c` holds small helpers over the ABI. Pages keep their state in
   file-level statics and reset them when they're built, since a page is
   built again each time it's shown.
