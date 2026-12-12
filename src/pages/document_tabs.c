@@ -7,8 +7,8 @@
    - Drag a tab to another place: the notes' order follows.
    - The new-tab button opens an empty note, and chooses it.
    - "Tabs" picks where they show.
-   Not here yet: WinUI's "chosen tab in the content's colour" (no Tweak in
-   the C ABI). */
+   Left out: WinUI's "chosen tab in the content's colour", a tweak on
+   Windows only, which would take COM calls this port doesn't make. */
 
 #include <stdio.h>
 #include <string.h>
