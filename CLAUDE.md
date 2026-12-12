@@ -26,6 +26,9 @@ mitsuami's Rust showcase, page by page, in C99 on libmitsuami
 - Check a page by eye: `scripts/capture.sh build/showcase <folder>`, then
   look at `<folder>/NN.png` (NN is the page's place in the sidebar).
   Captures are cut at the window's height: look at a page's end live.
+- `scripts/check-memory.sh build/showcase` captures every page under
+  valgrind and fails on any memory error: run it after touching a page's
+  callbacks or lifetimes (minutes).
 - Builds clean with `-Wall -Wextra -pedantic`, with GCC and clang;
   `scripts/check-windows.sh` compiles every file for Windows (MinGW), for
   the `_WIN32` paths. Nothing has run on macOS or Windows.
