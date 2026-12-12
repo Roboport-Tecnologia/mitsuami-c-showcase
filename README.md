@@ -22,6 +22,10 @@ showcase decided which parts of the API were added first.
 It runs on a private GTK Broadway display, so it's Linux only.
 `ctest` (from the build folder) builds every page that way and fails if
 one doesn't: a C ABI call that fails stops the showcase.
+`scripts/check-memory.sh build/showcase` does the same under valgrind and
+fails on any memory error (minutes). `scripts/check-windows.sh` compiles
+every file for Windows with MinGW, for the `_WIN32` code nothing here
+runs.
 
 Built on Qt (`-DMITSUAMI_KDE=ON`), the same runs use Qt's offscreen
 platform instead: `scripts/capture.sh --qt build/showcase shots`, and
