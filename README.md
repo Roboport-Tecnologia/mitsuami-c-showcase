@@ -41,6 +41,10 @@ says so).
 `SHOWCASE_PAGE=<title>` opens the showcase on that page.
 `SHOWCASE_FOLDER=<folder>` starts the File icon page there instead of in
 the home folder; `scripts/capture.sh` points it at this checkout.
+`SHOWCASE_CAPTURE_WAIT=<ms>` is how long a capture waits for each page to
+settle (200 by default). On the Broadway display `capture.sh` uses, which
+nobody watches, frames are slow and tables take seconds to size their
+cells: use 3000 for captures where they matter.
 `SHOWCASE_GPU_CHECK=1` prints the GPU surface page's status, and a pixel
 from its first frame.
 

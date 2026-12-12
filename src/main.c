@@ -213,10 +213,14 @@ static void capture_next(void *user)
         return;
     }
     show(capture.next++);
-    /* Qt lays a page out, and makes lists' and trees' rows, after it's
-       shown: give it a moment, or the capture has empty lists (50 ms was
-       too short for them). */
-    ui_check(mitsuami_set_timer(200, false, capture_shown, NULL) != 0, "timer");
+    /* A page settles over frames after it's shown: Qt lays it out and
+       makes lists' and trees' rows (50 ms left them empty), and a table's
+       cells take their final widths (on a Broadway display nobody watches,
+       frames are slow, and that takes seconds). SHOWCASE_CAPTURE_WAIT
+       sets the wait in milliseconds. */
+    const char *wait = getenv("SHOWCASE_CAPTURE_WAIT");
+    uint32_t ms = wait && atoi(wait) > 0 ? (uint32_t)atoi(wait) : 200;
+    ui_check(mitsuami_set_timer(ms, false, capture_shown, NULL) != 0, "timer");
 }
 
 static void capture_shown(void *user)
