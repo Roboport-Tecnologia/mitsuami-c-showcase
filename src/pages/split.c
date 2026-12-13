@@ -6,9 +6,14 @@
      stops there.
    - "Reset" puts the sidebar back at 220, which isn't reported as a move.
    - "Hide Branches" hides the sidebar: its pane collapses with the
-     divider. Shown again, it comes back at the width it had.
+     divider, and the history fills the window. Shown again, it comes
+     back at the width it had.
    - The branches are a sidebar pane: on Windows, under tabs in the title
-     bar, it's on the layer WinUI puts navigation on. */
+     bar, it's on the layer WinUI puts navigation on.
+   - The history pane is a scroll view: dragged smaller than its content,
+     it scrolls. A pane is cut at its divider on every platform; what
+     doesn't fit scrolls only if the app puts it in a scroll view (or a
+     list). */
 
 #include "pages.h"
 
@@ -91,12 +96,15 @@ void page_split(Showcase* app, MimiNode parent) {
   mimiText(s->branches, "feature/split");
   s->width = secondary(s->branches, "");
   show_width(s, 220);
-  mimiButton(ui_row(s->branches, MIMI_SPACING_NONE), "Reset", ui_on(reset, s));
+  mimiButton(s->branches, "Reset", ui_on(reset, s));
 
   MimiNode inner = mimiSplit(s->outer, .minWidth = UI_PT(200));
   mimiSetOrientation(inner, MIMI_ORIENTATION_VERTICAL);
   mimiSetValueNumber(inner, 260);
-  MimiNode history = pane(inner, 0, 80, 6);
+  MimiNode history;
+  mimiScrollView(inner, .content = &history, .minHeight = UI_PT(80));
+  mimiSetGap(history, UI_PT(6));
+  mimiSetPadding(history, mimiEdgesAll(UI_PT(12)));
   s->toggle = mimiButton(ui_row(history, MIMI_SPACING_NONE), "Hide Branches",
                          ui_on(toggled, s));
   mimiText(history, "Add splits");
