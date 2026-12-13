@@ -9,470 +9,585 @@
    - "Select several rows" switches between selecting several rows and one
      at a time.
    The entries are kept flat, in tree order, each a path: a folder's
-   contents follow it, so moving a folder moves that run of entries. */
+   contents follow it, so moving a folder moves that run of entries. Each
+   has a key of its own, which stays as it moves, so open folders and the
+   selection follow it. The page asks the tree which rows are open and
+   selected when it needs them.
+   Unlike Rust's, a folder dropped into one of its own folders stays where
+   it is (Rust's loses it). */
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "pages.h"
-#include "ui.h"
-
-#define MAX_ENTRIES 128
-#define PATH 256
 
 typedef struct {
-    char path[PATH];
-    bool folder;
+  /* The playground's own are the page's, from `text`: freed with it. */
+  char* path;
+  bool folder;
+  /* Its row's key. */
+  MimiRowKey key;
 } Entry;
 
-static const Entry project[] = {
-    {"src", true},           {"src/main.rs", false},     {"src/ui", true},       {"src/ui/button.rs", false},
-    {"src/ui/list.rs", false}, {"src/ui/tree.rs", false}, {"src/app.rs", false},  {"docs", true},
-    {"docs/guide.md", false}, {"docs/faq.md", false},    {"assets", true},       {"Cargo.toml", false},
+static const struct {
+  const char* path;
+  bool folder;
+} project[] = {
+    {"src", true},
+    {"src/main.rs", false},
+    {"src/ui", true},
+    {"src/ui/button.rs", false},
+    {"src/ui/list.rs", false},
+    {"src/ui/tree.rs", false},
+    {"src/app.rs", false},
+    {"docs", true},
+    {"docs/guide.md", false},
+    {"docs/faq.md", false},
+    {"assets", true},
+    {"Cargo.toml", false},
     {"README.md", false},
 };
 
-static const char *name_of(const char *path)
-{
-    const char *slash = strrchr(path, '/');
-    return slash ? slash + 1 : path;
+#define PROJECT UI_LEN(project)
+
+/* Text made as printf makes it, the caller's to free. */
+static char* text(const char* format, ...) {
+  va_list args;
+  va_start(args, format);
+  int n = vsnprintf(NULL, 0, format, args);
+  va_end(args);
+  char* out = malloc((size_t)(n < 0 ? 0 : n) + 1);
+  if (!out || n < 0) abort();
+  va_start(args, format);
+  vsnprintf(out, (size_t)n + 1, format, args);
+  va_end(args);
+  return out;
 }
 
-/* The folder a path is in, into `out`; empty at the top. */
-static void parent_of(const char *path, char *out)
-{
-    const char *slash = strrchr(path, '/');
-    size_t len = slash ? (size_t)(slash - path) : 0;
-    memcpy(out, path, len);
-    out[len] = '\0';
+/* `items`, with room for `want` of `size` bytes where it has room for
+   `*room`. */
+static void* reserve(void* items, size_t* room, size_t want, size_t size) {
+  if (want <= *room) return items;
+  size_t grown = *room ? *room * 2 : 32;
+  if (grown < want) grown = want;
+  void* more = realloc(items, grown * size);
+  if (!more) abort();
+  *room = grown;
+  return more;
 }
 
-static bool inside(const char *path, const char *folder)
-{
-    size_t n = strlen(folder);
-    return strncmp(path, folder, n) == 0 && path[n] == '/';
+static const char* name_of(const char* path) {
+  const char* slash = strrchr(path, '/');
+  return slash ? slash + 1 : path;
 }
 
-static uint32_t entry_row(void *user, uint32_t tree, const char *key)
-{
-    (void)user;
-    (void)tree;
-    uint32_t row = ui_row(SP_NONE);
-    MitsuamiLength p = mitsuami_spacing(SP_XS);
-    ui_check(mitsuami_set_padding(row, p, p, p, p), "padding");
-    ui_add(row, ui_text(name_of(key)), 0);
-    return row;
+/* The folder a path is in, the caller's to free; empty at the top. */
+static char* parent_of(const char* path) {
+  const char* slash = strrchr(path, '/');
+  int len = slash ? (int)(slash - path) : 0;
+  return text("%.*s", len, path);
 }
 
-static void set_nodes(uint32_t tree, const Entry *entries, size_t count, const Entry *before, size_t before_count)
-{
-    static char parents[2 * MAX_ENTRIES][PATH];
-    MitsuamiTreeNode nodes[2 * MAX_ENTRIES];
-    size_t n = 0;
-    for (size_t pass = 0; pass < 2; pass++) {
-        const Entry *list = pass ? entries : before;
-        size_t size = pass ? count : before_count;
-        for (size_t i = 0; i < size; i++, n++) {
-            parent_of(list[i].path, parents[n]);
-            nodes[n].key = mitsuami_str(list[i].path);
-            nodes[n].parent = mitsuami_str(parents[n]);
-            nodes[n].opens = list[i].folder;
-        }
+static bool inside(const char* path, const char* folder) {
+  size_t n = strlen(folder);
+  return strncmp(path, folder, n) == 0 && path[n] == '/';
+}
+
+static void entry_row(MimiNode parent, const char* path) {
+  MimiNode row = mimiRow(parent, .alignItems = MIMI_ALIGN_CENTER,
+                         .padding = mimiEdgesAll(UI_SP(XS)));
+  mimiText(row, name_of(path));
+}
+
+/* Gives the tree its rows: those at the top, then each folder's, but for
+   the folders in `unread`, whose children aren't known yet. */
+static void set_nodes(MimiNode tree, const Entry* entries, size_t count,
+                      const MimiRowKey* unread, size_t unread_count) {
+  MimiTreeItem* items = malloc((count ? count : 1) * sizeof *items);
+  if (!items) abort();
+  for (size_t f = 0; f <= count; f++) {
+    /* The top first, then each folder. */
+    const char* folder = f == 0 ? "" : entries[f - 1].path;
+    if (f > 0) {
+      if (!entries[f - 1].folder) continue;
+      bool known = true;
+      for (size_t u = 0; u < unread_count; u++)
+        known &= unread[u] != entries[f - 1].key;
+      if (!known) continue;
     }
-    ui_check(mitsuami_tree_set_nodes(tree, nodes, n), "tree nodes");
+    uint32_t n = 0;
+    for (size_t i = 0; i < count; i++) {
+      char* parent = parent_of(entries[i].path);
+      bool in = strcmp(parent, folder) == 0;
+      free(parent);
+      if (!in) continue;
+      items[n++] = (MimiTreeItem){
+          .type = MIMI_TYPE_TREE_ITEM,
+          .key = entries[i].key,
+          .flags = entries[i].folder ? MIMI_TREE_ITEM_OPENS_BIT : 0,
+      };
+    }
+    if (f == 0)
+      ui_check(mimiSetTreeRoots(tree, n, items), "tree roots");
+    else
+      ui_check(mimiSetTreeChildren(tree, entries[f - 1].key, n, items),
+               "tree children");
+  }
+  free(items);
 }
 
-static void set_keys(uint32_t tree, bool (*setter)(uint32_t, const MitsuamiStr *, size_t), char (*keys)[PATH],
-                     size_t count)
-{
-    MitsuamiStr strs[MAX_ENTRIES];
-    for (size_t i = 0; i < count; i++)
-        strs[i] = mitsuami_str(keys[i]);
-    ui_check(setter(tree, strs, count), "tree keys");
+/* A project tree's key is its entry's place in `project`. */
+static void project_row(MimiNode tree, MimiNode row, MimiRowKey key,
+                        void* userData) {
+  (void)tree;
+  (void)userData;
+  if (key < PROJECT) entry_row(row, project[key].path);
 }
 
-/* No-op callbacks: a tree's are function pointers, never null. */
-static uint32_t tree_build(void *user, uint32_t tree, const uint8_t *key, size_t len)
-{
-    char path[PATH];
-    snprintf(path, sizeof path, "%.*s", (int)len, (const char *)key);
-    return entry_row(user, tree, path);
-}
-static void tree_release(void *user, uint32_t tree, uint32_t row)
-{
-    (void)user;
-    (void)tree;
-    (void)row;
-}
-static void tree_nothing(void *user, uint32_t tree)
-{
-    (void)user;
-    (void)tree;
-}
-static void tree_activated_nothing(void *user, uint32_t tree, const uint8_t *key, size_t len)
-{
-    (void)user;
-    (void)tree;
-    (void)key;
-    (void)len;
-}
-static void tree_moved_nothing(void *user, uint32_t tree, const MitsuamiStr *keys, size_t count, uint32_t to,
-                               const uint8_t *to_key, size_t len)
-{
-    (void)user;
-    (void)tree;
-    (void)keys;
-    (void)count;
-    (void)to;
-    (void)to_key;
-    (void)len;
+static void project_tree(MimiNode parent, MimiListStyle style) {
+  MimiNode tree = mimiTree(parent, NULL, 0, .pfnBuildRow = project_row,
+                           .height = UI_PT(180), .grow = 1);
+  /* Nothing is bound to its selection, so it has none, as in Rust. */
+  mimiSetSelectionMode(tree, MIMI_SELECTION_MODE_NONE);
+  Entry entries[PROJECT];
+  for (size_t i = 0; i < PROJECT; i++)
+    entries[i] = (Entry){(char*)project[i].path, project[i].folder, i};
+  set_nodes(tree, entries, PROJECT, NULL, 0);
+  /* "src". */
+  MimiRowKey open = 0;
+  ui_check(mimiSetTreeExpanded(tree, 1, &open), "expanded");
+  mimiSetListStyle(tree, style);
 }
 
-static MitsuamiTreeCallbacks callbacks(void)
-{
-    MitsuamiTreeCallbacks c;
-    memset(&c, 0, sizeof c);
-    c.build_row = tree_build;
-    c.release_row = tree_release;
-    c.selection_changed = tree_nothing;
-    c.activated = tree_activated_nothing;
-    c.expanded_changed = tree_nothing;
-    c.moved = tree_moved_nothing;
-    return c;
+static void styled(MimiNode parent, const char* caption, MimiListStyle style) {
+  MimiNode column = mimiColumn(parent, .gap = UI_SP(SM), .grow = 1);
+  ui_caption(column, caption);
+  project_tree(column, style);
 }
 
-static uint32_t project_tree(uint32_t style)
-{
-    uint32_t tree = ui_node(mitsuami_create_tree(callbacks()), "tree");
-    set_nodes(tree, project, UI_LEN(project), NULL, 0);
-    MitsuamiStr open = mitsuami_str("src");
-    ui_check(mitsuami_tree_set_expanded(tree, &open, 1), "expanded");
-    ui_set_enum(tree, MITSUAMI_ENUM_PROP_LIST_STYLE, style);
-    ui_check(mitsuami_set_size(tree, mitsuami_auto(), mitsuami_px(180)), "size");
-    ui_check(mitsuami_set_grow(tree, 1), "grow");
-    return tree;
-}
-
-static uint32_t styled(const char *caption, uint32_t style)
-{
-    uint32_t column = ui_column(SP_SM);
-    ui_check(mitsuami_set_grow(column, 1), "grow");
-    ui_add(column, ui_caption(caption), project_tree(style), 0);
-    return column;
-}
-
-static uint32_t gallery(void)
-{
-    uint32_t section = ui_section("Styles");
-    uint32_t row = ui_row(SP_LG);
-    ui_check(mitsuami_set_align_items(row, 0), "align");
-    ui_add(row, styled("Plain", 1), styled("Framed", 2), 0);
-    ui_add(section, row, 0);
-    return section;
+static void gallery(MimiNode page) {
+  MimiNode section = ui_section(page, "Styles");
+  MimiNode row = mimiRow(section, .gap = UI_SP(LG));
+  styled(row, "Plain", MIMI_LIST_STYLE_PLAIN);
+  styled(row, "Framed", MIMI_LIST_STYLE_FRAMED);
 }
 
 /* The remote folders, and how long each takes to read, as a folder on a
    network share does: one quicker than the tree's spinner waits, which
-   shows none, and one slow. */
+   shows none, and one slow. Each with its files, once read. */
+#define REMOTE_FILES 3
 static const struct {
-    const char *name;
-    unsigned millis;
-} remotes[] = {{"fast remote", 300}, {"slow remote", 3000}};
+  unsigned millis;
+  const char* paths[1 + REMOTE_FILES];
+} remotes[] = {
+    {300,
+     {"fast remote", "fast remote/report 1.pdf", "fast remote/report 2.pdf",
+      "fast remote/report 3.pdf"}},
+    {3000,
+     {"slow remote", "slow remote/report 1.pdf", "slow remote/report 2.pdf",
+      "slow remote/report 3.pdf"}},
+};
 
-static struct {
-    Entry entries[MAX_ENTRIES];
-    size_t count;
-    char open[MAX_ENTRIES][PATH];
-    size_t open_count;
-    char selected[PATH];
-    char activated[PATH];
-    unsigned next;
-    bool read[2], reading[2];
-    uint64_t timers[2];
-    uint32_t tree, add, caption;
-} play;
+#define REMOTES UI_LEN(remotes)
+/* A remote folder's key, and its files' after it; the playground's own
+   entries' keys count from 1. */
+#define REMOTE_KEY(r) (((MimiRowKey)1 << 32) + (MimiRowKey)(r) * 4)
 
-static bool remote(const char *path)
-{
-    for (size_t i = 0; i < UI_LEN(remotes); i++)
-        if (strcmp(path, remotes[i].name) == 0 || inside(path, remotes[i].name))
-            return true;
-    return false;
+typedef struct Page Page;
+
+/* What a remote folder's read is given. */
+typedef struct {
+  Page* page;
+  size_t r;
+} Remote;
+
+struct Page {
+  Entry* entries;
+  size_t count, room;
+  /* Or NULL. */
+  char* activated;
+  unsigned next;
+  MimiRowKey next_key;
+  bool read[REMOTES], reading[REMOTES];
+  Remote remote[REMOTES];
+  MimiNode tree, add, caption;
+};
+
+static void gone(void* user, MimiNode node,
+                 const MimiEventDataBaseHeader* event) {
+  (void)node;
+  (void)event;
+  Page* p = user;
+  for (size_t i = 0; i < p->count; i++) free(p->entries[i].path);
+  free(p->entries);
+  free(p->activated);
 }
 
-static ptrdiff_t index_of(const char *path)
-{
-    for (size_t i = 0; i < play.count; i++)
-        if (strcmp(play.entries[i].path, path) == 0)
-            return (ptrdiff_t)i;
-    return -1;
+/* The remote folders first, with their files once read, into `out`, with
+   room for every one. */
+static size_t remote_entries(const Page* p, Entry* out) {
+  size_t n = 0;
+  for (size_t r = 0; r < REMOTES; r++)
+    for (int f = 0; f <= (p->read[r] ? REMOTE_FILES : 0); f++)
+      out[n++] = (Entry){(char*)remotes[r].paths[f], f == 0,
+                         REMOTE_KEY(r) + (MimiRowKey)f};
+  return n;
+}
+
+static bool remote(const char* path) {
+  for (size_t r = 0; r < REMOTES; r++)
+    if (strcmp(path, remotes[r].paths[0]) == 0 ||
+        inside(path, remotes[r].paths[0]))
+      return true;
+  return false;
+}
+
+static ptrdiff_t index_of(const Page* p, const char* path) {
+  for (size_t i = 0; i < p->count; i++)
+    if (strcmp(p->entries[i].path, path) == 0) return (ptrdiff_t)i;
+  return -1;
+}
+
+/* A row's path, by its key: an entry's, or a remote one's. It lasts till
+   the entries next change. */
+static const char* path_of(const Page* p, MimiRowKey key) {
+  for (size_t i = 0; i < p->count; i++)
+    if (p->entries[i].key == key) return p->entries[i].path;
+  Entry remote[REMOTES * (1 + REMOTE_FILES)];
+  size_t n = remote_entries(p, remote);
+  for (size_t i = 0; i < n; i++)
+    if (remote[i].key == key) return remote[i].path;
+  return "";
 }
 
 /* Where the run of entries in the one at `i` ends. */
-static size_t subtree_end(size_t i)
-{
-    size_t end = i + 1;
-    while (end < play.count && inside(play.entries[end].path, play.entries[i].path))
-        end++;
-    return end;
+static size_t subtree_end(const Page* p, size_t i) {
+  size_t end = i + 1;
+  while (end < p->count && inside(p->entries[end].path, p->entries[i].path))
+    end++;
+  return end;
 }
 
-static bool is_folder(const char *path)
-{
-    ptrdiff_t i = index_of(path);
-    return i >= 0 && play.entries[i].folder;
+static bool is_folder(const Page* p, const char* path) {
+  ptrdiff_t i = index_of(p, path);
+  return i >= 0 && p->entries[i].folder;
 }
 
-static void show(void)
-{
-    /* The remote folders first, with their files once read. */
-    Entry before[2 + 6];
-    size_t n = 0;
-    for (size_t r = 0; r < UI_LEN(remotes); r++) {
-        snprintf(before[n].path, PATH, "%s", remotes[r].name);
-        before[n++].folder = true;
-        for (int f = 1; play.read[r] && f <= 3; f++) {
-            snprintf(before[n].path, PATH, "%s/report %d.pdf", remotes[r].name, f);
-            before[n++].folder = false;
-        }
-    }
-    set_nodes(play.tree, play.entries, play.count, before, n);
-    set_keys(play.tree, mitsuami_tree_set_expanded, play.open, play.open_count);
-    char loading[2][PATH];
-    size_t loading_count = 0;
-    for (size_t r = 0; r < UI_LEN(remotes); r++)
-        if (play.reading[r])
-            snprintf(loading[loading_count++], PATH, "%s", remotes[r].name);
-    set_keys(play.tree, mitsuami_tree_set_loading, loading, loading_count);
-
-    ui_set_bool(play.add, MITSUAMI_BOOL_PROP_ENABLED, play.selected[0] && is_folder(play.selected));
-    char text[900];
-    snprintf(text, sizeof text,
-             "%zu open; selected: %s; last activated: %s. Drag rows onto a folder, or between rows.",
-             play.open_count, play.selected[0] ? play.selected : "nothing",
-             play.activated[0] ? play.activated : "none");
-    ui_set_text(play.caption, MITSUAMI_TEXT_PROP_TEXT, text);
+/* The tree's selected rows: `*count` of them, for the caller to free. */
+static MimiRowKey* selection(const Page* p, uint32_t* count) {
+  MimiRowKey* keys = mimiGetRowSelectionAlloc(p->tree, count);
+  if (!keys) abort();
+  return keys;
 }
 
-static void stop(void)
-{
-    for (size_t r = 0; r < UI_LEN(remotes); r++) {
-        if (play.timers[r])
-            mitsuami_cancel_timer(play.timers[r]);
-        play.timers[r] = 0;
-    }
+/* The tree's open rows: `*count` of them, for the caller to free. */
+static MimiRowKey* opened(const Page* p, uint32_t* count) {
+  MimiRowKey* keys = mimiGetTreeExpandedAlloc(p->tree, count);
+  if (!keys) abort();
+  return keys;
 }
 
-static void remote_read(void *user)
-{
-    size_t r = (uintptr_t)user;
-    play.timers[r] = 0;
-    play.reading[r] = false;
-    play.read[r] = true;
-    show();
+/* The first selected row's path, or empty. */
+static const char* selected_path(const Page* p) {
+  uint32_t count = 0;
+  MimiRowKey* selected = selection(p, &count);
+  const char* path = count ? path_of(p, selected[0]) : "";
+  free(selected);
+  return path;
 }
 
-static void read_selection(void)
-{
-    const uint8_t *key;
-    size_t len = mitsuami_list_selected_count(play.tree) ? mitsuami_list_selected_key(play.tree, 0, &key) : 0;
-    snprintf(play.selected, sizeof play.selected, "%.*s", (int)len, len ? (const char *)key : "");
+/* The tree's rows, as the entries are. */
+static void show_rows(Page* p) {
+  size_t total = REMOTES * (1 + REMOTE_FILES) + p->count;
+  Entry* all = malloc(total * sizeof *all);
+  if (!all) abort();
+  size_t n = remote_entries(p, all);
+  if (p->count) memcpy(&all[n], p->entries, p->count * sizeof(Entry));
+  MimiRowKey unread[REMOTES];
+  size_t unread_count = 0;
+  for (size_t r = 0; r < REMOTES; r++)
+    if (!p->read[r]) unread[unread_count++] = REMOTE_KEY(r);
+  set_nodes(p->tree, all, n + p->count, unread, unread_count);
+  free(all);
+  for (size_t r = 0; r < REMOTES; r++)
+    ui_check(mimiSetTreeRowLoading(p->tree, REMOTE_KEY(r), p->reading[r]),
+             "loading");
 }
 
-static void selection_changed(void *user, uint32_t tree)
-{
-    (void)user;
-    (void)tree;
-    read_selection();
-    show();
+/* What the buttons and the caption say of the tree. */
+static void show_state(Page* p) {
+  const char* selected = selected_path(p);
+  uint32_t open = 0;
+  free(opened(p, &open));
+  mimiSetEnabled(p->add, selected[0] && is_folder(p, selected));
+  mimiSetTextf(p->caption, MIMI_TEXT_PROPERTY_TEXT,
+               "%u open; selected: %s; last activated: %s. Drag rows onto a "
+               "folder, or between rows.",
+               open, selected[0] ? selected : "nothing",
+               p->activated ? p->activated : "none");
 }
 
-static void activated(void *user, uint32_t tree, const uint8_t *key, size_t len)
-{
-    (void)user;
-    (void)tree;
-    snprintf(play.activated, sizeof play.activated, "%.*s", (int)len, (const char *)key);
-    show();
+static void show(Page* p) {
+  show_rows(p);
+  show_state(p);
+}
+
+static void remote_read(void* user, MimiNode node,
+                        const MimiEventDataBaseHeader* event) {
+  (void)node;
+  (void)event;
+  const Remote* remote = user;
+  Page* p = remote->page;
+  p->reading[remote->r] = false;
+  p->read[remote->r] = true;
+  show(p);
 }
 
 /* A remote folder is read the first time it opens. */
-static void expanded_changed(void *user, uint32_t tree)
-{
-    (void)user;
-    play.open_count = 0;
-    for (size_t i = 0; i < mitsuami_tree_expanded_count(tree) && play.open_count < MAX_ENTRIES; i++) {
-        const uint8_t *key;
-        size_t len = mitsuami_tree_expanded_key(tree, i, &key);
-        snprintf(play.open[play.open_count++], PATH, "%.*s", (int)len, (const char *)key);
+static void read_opened(Page* p) {
+  uint32_t count = 0;
+  MimiRowKey* open = opened(p, &count);
+  for (size_t r = 0; r < REMOTES; r++) {
+    bool wanted = false;
+    for (uint32_t i = 0; i < count; i++) wanted |= open[i] == REMOTE_KEY(r);
+    if (wanted && !p->read[r] && !p->reading[r]) {
+      p->reading[r] = true;
+      ui_timer(p->tree, remotes[r].millis, false, remote_read, &p->remote[r]);
     }
-    for (size_t r = 0; r < UI_LEN(remotes); r++) {
-        bool wanted = false;
-        for (size_t i = 0; i < play.open_count; i++)
-            wanted |= strcmp(play.open[i], remotes[r].name) == 0;
-        if (wanted && !play.read[r] && !play.reading[r]) {
-            play.reading[r] = true;
-            play.timers[r] = mitsuami_set_timer(remotes[r].millis, false, remote_read, (void *)(uintptr_t)r);
-        }
-    }
-    show();
+  }
+  free(open);
 }
 
-/* A path after a move from `from` to `to`: the moved one's, or one in it. */
-static void rename_path(char *path, const char *from, const char *to)
-{
-    char out[PATH];
-    if (strcmp(path, from) == 0)
-        snprintf(out, sizeof out, "%s", to);
-    else if (inside(path, from))
-        snprintf(out, sizeof out, "%s%s", to, path + strlen(from));
-    else
-        return;
-    snprintf(path, PATH, "%s", out);
+/* Opens one row more. */
+static void open_row(Page* p, MimiRowKey key) {
+  uint32_t count = 0;
+  MimiRowKey* open = opened(p, &count);
+  bool already = false;
+  for (uint32_t i = 0; i < count; i++) already |= open[i] == key;
+  if (!already) {
+    MimiRowKey* more = realloc(open, (count + 1) * sizeof *more);
+    if (!more) abort();
+    open = more;
+    open[count++] = key;
+    ui_check(mimiSetTreeExpanded(p->tree, count, open), "expanded");
+  }
+  free(open);
 }
 
-/* Moves the entries at `paths` where they were dropped: into a folder
+/* A path after a move from `from` to `to`: the moved one's, or one in it.
+   Frees the one it replaces. */
+static void rename_path(char** path, const char* from, const char* to) {
+  char* out;
+  if (strcmp(*path, from) == 0)
+    out = text("%s", to);
+  else if (inside(*path, from))
+    out = text("%s%s", to, *path + strlen(from));
+  else
+    return;
+  free(*path);
+  *path = out;
+}
+
+/* Moves the dragged entries where they were dropped: into a folder
    dropped onto (only folders take drops onto them), before a row, or at
-   the end of the top rows. Open folders and the selection follow them. */
-static void moved(void *user, uint32_t tree, const MitsuamiStr *keys, size_t count, uint32_t to, const uint8_t *to_key,
-                  size_t to_len)
-{
-    (void)user;
-    (void)tree;
-    char target[PATH], parent[PATH] = "", before[PATH] = "";
-    snprintf(target, sizeof target, "%.*s", (int)to_len, (const char *)to_key);
-    /* The remote folders aren't ours to change. */
-    if (to != 2 && remote(target))
-        return;
-    if (to == 0 && is_folder(target)) {
-        snprintf(parent, sizeof parent, "%s", target);
-    } else if (to != 2) {
-        parent_of(target, parent);
-        snprintf(before, sizeof before, "%s", target);
-    }
+   the end of the top rows. Their keys go with them, and with those the
+   open folders and the selection. */
+static void moved(Page* p, const MimiEventDataRowsMoved* moved) {
+  bool at_end = moved->drop == MIMI_ROW_DROP_AT_END;
+  const char* target = at_end ? "" : path_of(p, moved->targetRow);
+  /* The remote folders aren't ours to change. */
+  if (!at_end && remote(target)) return;
+  uint32_t selected_count = 0, open_count = 0;
+  MimiRowKey* selected = selection(p, &selected_count);
+  MimiRowKey* open = opened(p, &open_count);
+  char *parent, *before;
+  if (moved->drop == MIMI_ROW_DROP_ONTO_ROW && is_folder(p, target)) {
+    parent = text("%s", target);
+    before = text("%s", "");
+  } else if (!at_end) {
+    parent = parent_of(target);
+    before = text("%s", target);
+  } else {
+    parent = text("%s", "");
+    before = text("%s", "");
+  }
 
-    Entry block[MAX_ENTRIES];
-    size_t taken = 0;
-    for (size_t k = 0; k < count; k++) {
-        char path[PATH];
-        snprintf(path, sizeof path, "%.*s", (int)keys[k].len, (const char *)keys[k].ptr);
-        ptrdiff_t i = index_of(path);
-        if (remote(path) || strcmp(path, before) == 0 || i < 0)
-            continue;
-        size_t end = subtree_end((size_t)i);
-        char to_path[PATH];
-        if (parent[0])
-            snprintf(to_path, sizeof to_path, "%.120s/%.120s", parent, name_of(path));
-        else
-            snprintf(to_path, sizeof to_path, "%s", name_of(path));
-        for (size_t j = (size_t)i; j < end; j++) {
-            block[taken] = play.entries[j];
-            rename_path(block[taken++].path, path, to_path);
-        }
-        for (size_t o = 0; o < play.open_count; o++)
-            rename_path(play.open[o], path, to_path);
-        rename_path(play.selected, path, to_path);
-        memmove(&play.entries[i], &play.entries[end], (play.count - end) * sizeof(Entry));
-        play.count -= end - (size_t)i;
+  Entry* block = malloc((p->count ? p->count : 1) * sizeof *block);
+  if (!block) abort();
+  size_t taken = 0;
+  for (uint32_t k = 0; k < moved->rowCount; k++) {
+    char* path = text("%s", path_of(p, moved->rows[k]));
+    ptrdiff_t i = index_of(p, path);
+    /* Not into itself, nor before itself. */
+    if (remote(path) || strcmp(path, before) == 0 || i < 0 ||
+        strcmp(path, parent) == 0 || inside(parent, path)) {
+      free(path);
+      continue;
     }
-    if (!taken)
-        return;
-    size_t at = play.count;
-    ptrdiff_t b = before[0] ? index_of(before) : -1, p = parent[0] ? index_of(parent) : -1;
+    size_t end = subtree_end(p, (size_t)i);
+    char* to_path = parent[0] ? text("%s/%s", parent, name_of(path))
+                              : text("%s", name_of(path));
+    for (size_t j = (size_t)i; j < end; j++) {
+      block[taken] = p->entries[j];
+      rename_path(&block[taken++].path, path, to_path);
+    }
+    free(to_path);
+    free(path);
+    memmove(&p->entries[i], &p->entries[end], (p->count - end) * sizeof(Entry));
+    p->count -= end - (size_t)i;
+  }
+  if (taken) {
+    size_t at = p->count;
+    ptrdiff_t b = before[0] ? index_of(p, before) : -1;
+    ptrdiff_t f = parent[0] ? index_of(p, parent) : -1;
     if (b >= 0)
-        at = (size_t)b;
-    else if (p >= 0)
-        at = subtree_end((size_t)p);
-    memmove(&play.entries[at + taken], &play.entries[at], (play.count - at) * sizeof(Entry));
-    memcpy(&play.entries[at], block, taken * sizeof(Entry));
-    play.count += taken;
-    MitsuamiStr selected = mitsuami_str(play.selected);
-    ui_check(mitsuami_list_set_selected(play.tree, &selected, play.selected[0] ? 1 : 0), "selection");
-    show();
+      at = (size_t)b;
+    else if (f >= 0)
+      at = subtree_end(p, (size_t)f);
+    memmove(&p->entries[at + taken], &p->entries[at],
+            (p->count - at) * sizeof(Entry));
+    memcpy(&p->entries[at], block, taken * sizeof(Entry));
+    p->count += taken;
+  }
+  free(block);
+  free(parent);
+  free(before);
+  if (!taken) {
+    free(selected);
+    free(open);
+    return;
+  }
+  show_rows(p);
+  /* The moved rows keep their keys, and with them whether they're open
+     and selected. */
+  ui_check(mimiSetTreeExpanded(p->tree, open_count, open), "expanded");
+  ui_check(mimiSetRowSelection(p->tree, selected_count, selected), "selection");
+  free(selected);
+  free(open);
+  show_state(p);
 }
 
-enum { OPEN_ALL, CLOSE_ALL, ADD, SEVERAL };
-
-static void play_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    uintptr_t which = (uintptr_t)user;
-    if (which == SEVERAL) {
-        if (event->kind == MITSUAMI_EVENT_KIND_CHANGED)
-            ui_set_enum(play.tree, MITSUAMI_ENUM_PROP_SELECTION_MODE, event->flag ? 2 : 1);
-        return;
-    }
-    if (event->kind != MITSUAMI_EVENT_KIND_CLICK)
-        return;
-    if (which == OPEN_ALL) {
-        play.open_count = 0;
-        for (size_t r = 0; r < UI_LEN(remotes); r++)
-            snprintf(play.open[play.open_count++], PATH, "%s", remotes[r].name);
-        for (size_t i = 0; i < play.count; i++)
-            if (play.entries[i].folder)
-                snprintf(play.open[play.open_count++], PATH, "%s", play.entries[i].path);
-        show();
-        expanded_changed(NULL, play.tree);
-        return;
-    }
-    if (which == CLOSE_ALL) {
-        play.open_count = 0;
-    } else if (which == ADD && play.count < MAX_ENTRIES) {
-        ptrdiff_t folder = index_of(play.selected);
-        if (folder < 0)
-            return;
-        size_t at = subtree_end((size_t)folder);
-        memmove(&play.entries[at + 1], &play.entries[at], (play.count - at) * sizeof(Entry));
-        snprintf(play.entries[at].path, PATH, "%.200s/new %u.txt", play.selected, play.next++);
-        play.entries[at].folder = false;
-        play.count++;
-        /* The folder opens to show it. */
-        bool open = false;
-        for (size_t i = 0; i < play.open_count; i++)
-            open |= strcmp(play.open[i], play.selected) == 0;
-        if (!open)
-            snprintf(play.open[play.open_count++], PATH, "%s", play.selected);
-    }
-    show();
+static void tree_event(void* user, MimiNode node,
+                       const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataRowActivated* activated = mimiEventAsRowActivated(event);
+  const MimiEventDataRowsMoved* rows_moved = mimiEventAsRowsMoved(event);
+  if (activated) {
+    char* path = text("%s", path_of(p, activated->row));
+    free(p->activated);
+    p->activated = path;
+  } else if (mimiEventAsTreeRowExpandedChanged(event)) {
+    read_opened(p);
+  } else if (rows_moved) {
+    moved(p, rows_moved);
+    return;
+  } else if (!mimiEventAsRowSelectionChanged(event)) {
+    return;
+  }
+  show(p);
 }
 
-static uint32_t playground(void)
-{
-    stop();
-    memset(&play, 0, sizeof play);
-    memcpy(play.entries, project, sizeof project);
-    play.count = UI_LEN(project);
-    play.next = 1;
-    showcase_on_leave(stop);
-
-    uint32_t section = ui_section("Try it");
-    uint32_t buttons = ui_row(SP_SM);
-    play.add = ui_button("Add a file to the folder", play_event, (void *)ADD);
-    uint32_t several = ui_labelled(MITSUAMI_KIND_SWITCH, "Select several rows");
-    ui_set_bool(several, MITSUAMI_BOOL_PROP_CHECKED, true);
-    ui_on(several, play_event, (void *)SEVERAL);
-    ui_add(buttons, ui_button("Open all", play_event, (void *)OPEN_ALL),
-           ui_button("Close all", play_event, (void *)CLOSE_ALL), play.add, several, 0);
-
-    MitsuamiTreeCallbacks c = callbacks();
-    c.selection_changed = selection_changed;
-    c.activated = activated;
-    c.expanded_changed = expanded_changed;
-    c.moves = 3;
-    c.moved = moved;
-    play.tree = ui_node(mitsuami_create_tree(c), "tree");
-    ui_set_enum(play.tree, MITSUAMI_ENUM_PROP_SELECTION_MODE, 2);
-    ui_set_enum(play.tree, MITSUAMI_ENUM_PROP_LIST_STYLE, 2);
-    ui_check(mitsuami_set_size(play.tree, mitsuami_auto(), mitsuami_px(220)), "size");
-    play.caption = ui_caption("");
-    show();
-    ui_add(section, buttons, play.tree, play.caption, 0);
-    return section;
+static void open_all(void* user, MimiNode node,
+                     const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  if (!mimiEventAsClicked(event)) return;
+  MimiRowKey* open = malloc((REMOTES + p->count) * sizeof *open);
+  if (!open) abort();
+  uint32_t count = 0;
+  for (size_t r = 0; r < REMOTES; r++) open[count++] = REMOTE_KEY(r);
+  for (size_t i = 0; i < p->count; i++)
+    if (p->entries[i].folder) open[count++] = p->entries[i].key;
+  ui_check(mimiSetTreeExpanded(p->tree, count, open), "expanded");
+  free(open);
+  read_opened(p);
+  show(p);
 }
 
-uint32_t page_tree(void)
-{
-    uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), 0);
-    return page;
+static void close_all(void* user, MimiNode node,
+                      const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  if (!mimiEventAsClicked(event)) return;
+  ui_check(mimiSetTreeExpanded(p->tree, 0, NULL), "expanded");
+  show(p);
+}
+
+static void add_file(void* user, MimiNode node,
+                     const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  if (!mimiEventAsClicked(event)) return;
+  const char* selected = selected_path(p);
+  ptrdiff_t folder = selected[0] ? index_of(p, selected) : -1;
+  if (folder < 0) return;
+  char* path = text("%s/new %u.txt", selected, p->next++);
+  p->entries = reserve(p->entries, &p->room, p->count + 1, sizeof *p->entries);
+  size_t at = subtree_end(p, (size_t)folder);
+  memmove(&p->entries[at + 1], &p->entries[at],
+          (p->count - at) * sizeof(Entry));
+  p->entries[at] = (Entry){path, false, p->next_key++};
+  p->count++;
+  /* The folder opens to show it. */
+  open_row(p, p->entries[folder].key);
+  show(p);
+}
+
+static void several_toggled(void* user, MimiNode node,
+                            const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (toggled)
+    mimiSetSelectionMode(p->tree, toggled->checked
+                                      ? MIMI_SELECTION_MODE_MULTIPLE
+                                      : MIMI_SELECTION_MODE_SINGLE);
+}
+
+/* A playground row's key is its entry's, or a remote one's. */
+static void playground_row(MimiNode tree, MimiNode row, MimiRowKey key,
+                           void* userData) {
+  (void)tree;
+  const char* path = path_of(ui_user(userData), key);
+  if (path[0]) entry_row(row, path);
+}
+
+static void playground(Page* p, MimiNode page) {
+  p->entries = reserve(p->entries, &p->room, PROJECT, sizeof *p->entries);
+  for (size_t i = 0; i < PROJECT; i++)
+    p->entries[i] =
+        (Entry){text("%s", project[i].path), project[i].folder, i + 1};
+  p->count = PROJECT;
+  p->next_key = PROJECT + 1;
+  p->next = 1;
+  for (size_t r = 0; r < REMOTES; r++) p->remote[r] = (Remote){p, r};
+
+  MimiNode section = ui_section(page, "Try it");
+  MimiNode buttons = ui_row(section, MIMI_SPACING_SM);
+  mimiButton(buttons, "Open all", ui_on(open_all, p));
+  mimiButton(buttons, "Close all", ui_on(close_all, p));
+  p->add = mimiButton(buttons, "Add a file to the folder", ui_on(add_file, p));
+  MimiNode several =
+      mimiSwitch(buttons, "Select several rows", ui_on(several_toggled, p));
+  mimiSetChecked(several, MIMI_TRUE);
+
+  p->tree =
+      mimiTree(section, ui_on(tree_event, p),
+               MIMI_ROW_MOVE_ONTO_ROWS_BIT | MIMI_ROW_MOVE_BETWEEN_ROWS_BIT,
+               .pfnBuildRow = playground_row, .height = UI_PT(220));
+  mimiSetSelectionMode(p->tree, MIMI_SELECTION_MODE_MULTIPLE);
+  mimiSetListStyle(p->tree, MIMI_LIST_STYLE_FRAMED);
+  p->caption = ui_caption(section, "");
+  show(p);
+}
+
+void page_tree(Showcase* app, MimiNode parent) {
+  (void)app;
+  Page* p = ui_new(sizeof *p);
+  MimiNode page = ui_page(parent, p, gone);
+  gallery(page);
+  playground(p, page);
 }

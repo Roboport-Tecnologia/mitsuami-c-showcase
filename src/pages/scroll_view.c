@@ -3,128 +3,216 @@
      strip, and a grid that scrolls both ways;
    - a playground: hide the scroll bars (it still scrolls), and watch the
      offset as it scrolls.
-   - a raw platform setting: classic scroll bars on GTK. */
+   - a raw platform setting: classic scroll bars on GTK, a bezel border on
+     macOS, a wheel notch of one line on KDE, no scroll inertia on Windows
+     (untested: only compiled). */
 
 #include <stdio.h>
 
-#include "pages.h"
-#include "ui.h"
+#if defined(__APPLE__)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
+#if defined(SHOWCASE_KDE)
+#include <mitsuami/mitsuami_rop_qt_native.h>
+#endif
+#if defined(_WIN32)
+#include <mitsuami/mitsuami_rop_winui_native.h>
+#endif
 
-static uint32_t scroll_view(uint32_t axes, uint32_t content, float width, float height)
-{
-    uint32_t body;
-    uint32_t id = ui_node(mitsuami_create_scroll_view(axes, &body), "scroll view");
-    ui_add(body, content, 0);
-    ui_check(mitsuami_set_size(id, width > 0 ? mitsuami_px(width) : mitsuami_auto(), mitsuami_px(height)), "size");
-    return id;
+#include "pages.h"
+
+typedef struct {
+  MimiNode view, offset;
+#if defined(SHOWCASE_KDE)
+  /* Looked up as the page is built: a tweak can make no mimi calls. */
+  struct {
+    PFN_mimiFindQtObjectROP find;
+    PFN_mimiSetQtRealPropertyROP set_real;
+  } qt;
+#elif defined(_WIN32)
+  /* Looked up as the page is built: a tweak can make no mimi calls. */
+  PFN_mimiSetWinUiPropertyROP set_property;
+#endif
+} Page;
+
+/* A scroll view along `axes`, `width` (0: as wide as it's laid out) by
+   `height` points; its content goes in `*body`. */
+static MimiNode scroll_view(MimiNode parent, MimiScrollAxes axes, float width,
+                            float height, MimiNode* body, void* on) {
+  return mimiScrollView(parent, axes, on, .content = body,
+                        .width = width > 0 ? UI_PT(width) : (MimiLength){0},
+                        .height = UI_PT(height));
 }
 
-static uint32_t rows(unsigned count)
-{
-    uint32_t column = ui_column(SP_XS);
-    char text[16];
-    for (unsigned i = 1; i <= count; i++) {
-        snprintf(text, sizeof text, "Row %u", i);
-        ui_add(column, ui_text(text), 0);
-    }
-    return column;
+static void rows(MimiNode parent, unsigned count) {
+  MimiNode column = ui_column(parent, MIMI_SPACING_XS);
+  for (unsigned i = 1; i <= count; i++)
+    mimiSetTextf(mimiText(column, ""), MIMI_TEXT_PROPERTY_TEXT, "Row %u", i);
+}
+
+/* A scroll view of `count` rows. */
+static MimiNode rows_view(MimiNode parent, unsigned count, float width,
+                          float height, void* on) {
+  MimiNode body;
+  MimiNode view =
+      scroll_view(parent, MIMI_SCROLL_AXES_VERTICAL, width, height, &body, on);
+  rows(body, count);
+  return view;
 }
 
 /* A tile for the horizontal and two-way scroll views. */
-static uint32_t tile(const char *label)
-{
-    uint32_t id = ui_column(SP_NONE);
-    ui_check(mitsuami_set_size(id, mitsuami_px(72), mitsuami_px(48)), "size");
-    ui_check(mitsuami_set_justify(id, 3), "justify");
-    ui_check(mitsuami_set_align_items(id, 3), "align");
-    ui_add(id, ui_text(label), 0);
-    return id;
+static void tile(MimiNode parent, const char* label) {
+  MimiNode tile = mimiColumn(parent, .width = UI_PT(72), .height = UI_PT(48),
+                             .justifyContent = MIMI_JUSTIFY_CENTER,
+                             .alignItems = MIMI_ALIGN_CENTER);
+  mimiText(tile, label);
 }
 
-static uint32_t gallery(void)
-{
-    char text[16];
-    uint32_t section = ui_section("Axes");
-    uint32_t strip = ui_row(SP_SM);
-    for (unsigned i = 1; i <= 12; i++) {
-        snprintf(text, sizeof text, "%u", i);
-        ui_add(strip, tile(text), 0);
-    }
-    uint32_t grid = ui_create(MITSUAMI_KIND_CONTAINER);
-    MitsuamiTrack columns[8];
-    for (size_t i = 0; i < 8; i++)
-        columns[i] = mitsuami_track(mitsuami_px(72));
-    ui_check(mitsuami_set_grid_columns(grid, columns, 8), "grid");
-    ui_check(mitsuami_set_gap(grid, mitsuami_spacing(SP_SM)), "gap");
-    for (unsigned i = 0; i < 48; i++) {
-        snprintf(text, sizeof text, "%u,%u", i / 8 + 1, i % 8 + 1);
-        ui_add(grid, tile(text), 0);
-    }
+static void gallery(MimiNode page) {
+  char text[16];
+  MimiNode section = ui_section(page, "Axes");
+  MimiNode row =
+      mimiRow(section, .gap = UI_SP(LG), .alignItems = MIMI_ALIGN_START);
 
-    uint32_t left = ui_column(SP_SM);
-    ui_add(left, ui_caption("Vertical"), scroll_view(0, rows(20), 160, 120), 0);
-    /* Without a least width of 0, the column is as wide as the widest
-       content in it (as in CSS), and the scroll views in it with it: they'd
-       have nothing to scroll. */
-    uint32_t right = ui_column(SP_SM);
-    ui_check(mitsuami_set_grow(right, 1), "grow");
-    ui_check(mitsuami_set_min_size(right, mitsuami_px(0), mitsuami_auto()), "min size");
-    ui_add(right, ui_caption("Horizontal"), scroll_view(1, strip, 0, 56), ui_caption("Both"),
-           scroll_view(2, grid, 0, 120), 0);
-    uint32_t row = ui_row(SP_LG);
-    ui_check(mitsuami_set_align_items(row, 1), "align");
-    ui_add(row, left, right, 0);
-    ui_add(section, row, 0);
-    return section;
+  MimiNode left = ui_column(row, MIMI_SPACING_SM);
+  ui_caption(left, "Vertical");
+  rows_view(left, 20, 160, 120, NULL);
+
+  /* Without a least width of 0, the column is as wide as the widest
+     content in it (as in CSS), and the scroll views in it with it: they'd
+     have nothing to scroll. */
+  MimiNode right =
+      mimiColumn(row, .gap = UI_SP(SM), .grow = 1, .minWidth = UI_PT(0));
+  ui_caption(right, "Horizontal");
+  MimiNode body;
+  scroll_view(right, MIMI_SCROLL_AXES_HORIZONTAL, 0, 56, &body, NULL);
+  MimiNode strip = ui_row(body, MIMI_SPACING_SM);
+  for (unsigned i = 1; i <= 12; i++) {
+    snprintf(text, sizeof text, "%u", i);
+    tile(strip, text);
+  }
+
+  ui_caption(right, "Both");
+  scroll_view(right, MIMI_SCROLL_AXES_BOTH, 0, 120, &body, NULL);
+  MimiTrack columns[8];
+  for (size_t i = 0; i < UI_LEN(columns); i++)
+    columns[i].min = columns[i].max = UI_PT(72);
+  MimiNode grid = mimiContainer(body, .gridColumnCount = UI_LEN(columns),
+                                .gridColumns = columns, .gap = UI_SP(SM));
+  for (unsigned i = 0; i < 48; i++) {
+    snprintf(text, sizeof text, "%u,%u", i / 8 + 1, i % 8 + 1);
+    tile(grid, text);
+  }
 }
 
-static struct {
-    uint32_t view, offset;
-} play;
+static void bars_toggled(void* user, MimiNode node,
+                         const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (toggled) mimiSetScrollBars(p->view, toggled->checked);
+}
 
-static void play_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    if ((uintptr_t)user == 0 && event->kind == MITSUAMI_EVENT_KIND_CHANGED) {
-        ui_set_bool(play.view, MITSUAMI_BOOL_PROP_SCROLL_BARS, event->flag);
-    } else if ((uintptr_t)user == 1 && event->kind == MITSUAMI_EVENT_KIND_SCROLLED) {
-        char text[32];
-        snprintf(text, sizeof text, "Scrolled to %.0f", event->y);
-        ui_set_text(play.offset, MITSUAMI_TEXT_PROP_TEXT, text);
-    }
+static void scrolled(void* user, MimiNode node,
+                     const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataScrolled* scrolled = mimiEventAsScrolled(event);
+  if (scrolled)
+    mimiSetTextf(p->offset, MIMI_TEXT_PROPERTY_TEXT, "Scrolled to %.0f",
+                 scrolled->offset.y);
 }
 
 /* One scroll view, its scroll bars to turn off, and its offset. */
-static uint32_t playground(void)
-{
-    uint32_t section = ui_section("Try it");
-    uint32_t bars = ui_labelled(MITSUAMI_KIND_SWITCH, "Scroll bars");
-    ui_set_bool(bars, MITSUAMI_BOOL_PROP_CHECKED, true);
-    ui_on(bars, play_event, (void *)0);
-    play.offset = ui_caption("Scrolled to 0");
-    uint32_t row = ui_row(SP_MD);
-    ui_add(row, ui_text("Scroll bars"), bars, play.offset, 0);
-    play.view = scroll_view(0, rows(40), 0, 120);
-    ui_on(play.view, play_event, (void *)1);
-    ui_add(section, row, play.view, 0);
-    return section;
+static void playground(Page* p, MimiNode page) {
+  MimiNode section = ui_section(page, "Try it");
+  MimiNode row = ui_row(section, MIMI_SPACING_MD);
+  mimiText(row, "Scroll bars");
+  MimiNode bars = mimiSwitch(row, "Scroll bars", ui_on(bars_toggled, p));
+  mimiSetChecked(bars, MIMI_TRUE);
+  p->offset = ui_caption(row, "Scrolled to 0");
+  p->view = rows_view(section, 40, 0, 120, ui_on(scrolled, p));
 }
 
-static uint32_t platform_option(void)
-{
-    uint32_t section = ui_section("A platform option");
-    uint32_t row = ui_row(SP_LG);
-    uint32_t tweaked = scroll_view(0, rows(20), 160, 120);
-    bool gtk = ui_gtk_set_int(tweaked, "gtk_scrolled_window_set_overlay_scrolling", 0);
-    ui_add(row, scroll_view(0, rows(20), 160, 120), tweaked, 0);
-    ui_add(section, row, 0);
-    ui_add(section, ui_caption(gtk ? "GTK: overlay-scrolling off gives classic scroll bars, beside the content and always shown." : "This port sets it on GTK only."), 0);
-    return section;
+#if defined(__APPLE__)
+static void bezel(MimiNode node, void* view, void* user) {
+  (void)node;
+  (void)user;
+  /* NSBezelBorder. */
+  ((void (*)(void*, SEL, unsigned long))objc_msgSend)(
+      view, sel_registerName("setBorderType:"), 2);
+}
+#elif defined(SHOWCASE_KDE)
+static void one_line(MimiNode node, void* view, void* user) {
+  (void)node;
+  const Page* p = user;
+  /* The desktop style's Kirigami.WheelHandler, the one object with this
+     property. */
+  void* wheel = NULL;
+  ui_check(p->qt.find(view, "scrollFlickableTarget", "true", &wheel),
+           "wheel handler");
+  if (wheel)
+    ui_check(p->qt.set_real(wheel, "verticalStepSize", 20.0),
+             "verticalStepSize");
+}
+#elif defined(_WIN32)
+static void no_inertia(MimiNode node, void* view, void* user) {
+  (void)node;
+  PFN_mimiSetWinUiPropertyROP set_property =
+      *(PFN_mimiSetWinUiPropertyROP*)user;
+  ui_check(set_property(view, "ScrollViewer.IsScrollInertiaEnabled", "False"),
+           "IsScrollInertiaEnabled");
+}
+#endif
+
+/* A setting only this platform has, straight on the native scroll view. */
+static void platform_option(Page* p, MimiNode page) {
+  (void)p;
+  MimiNode section = ui_section(page, "A platform option");
+  MimiNode row = ui_row(section, MIMI_SPACING_LG);
+  rows_view(row, 20, 160, 120, NULL);
+  MimiNode tweaked = rows_view(row, 20, 160, 120, NULL);
+#if defined(__APPLE__)
+  const char* about =
+      ui_appkit_tweak(tweaked, bezel, NULL)
+          ? "AppKit: borderType bezel draws a sunken border around the "
+            "scroll view."
+          : "This port doesn't set it here.";
+#elif defined(_WIN32)
+  p->set_property =
+      (PFN_mimiSetWinUiPropertyROP)ui_proc(tweaked, "mimiSetWinUiPropertyROP");
+  const char* about =
+      p->set_property && ui_winui_tweak(tweaked, no_inertia, &p->set_property)
+          ? "WinUI: IsScrollInertiaEnabled off stops a touch or touchpad "
+            "scroll as soon as you let go."
+          : "This port doesn't set it here.";
+#elif defined(SHOWCASE_KDE)
+  p->qt.find = (PFN_mimiFindQtObjectROP)ui_proc(tweaked, "mimiFindQtObjectROP");
+  p->qt.set_real = (PFN_mimiSetQtRealPropertyROP)ui_proc(
+      tweaked, "mimiSetQtRealPropertyROP");
+  const char* about =
+      p->qt.find && p->qt.set_real && ui_qt_tweak(tweaked, one_line, p)
+          ? "Kirigami: WheelHandler's verticalStepSize sets how far a wheel "
+            "notch scrolls: one line here, instead of the system's three."
+          : "This port doesn't set it here.";
+#else
+  static const UiGtkInt classic = {"gtk_scrolled_window_set_overlay_scrolling",
+                                   0};
+  const char* about =
+      ui_gtk_set_int(tweaked, &classic)
+          ? "GTK: overlay-scrolling off gives classic scroll bars, beside "
+            "the content and always shown."
+          : "This port doesn't set it here.";
+#endif
+  ui_caption(section, about);
 }
 
-uint32_t page_scroll_view(void)
-{
-    uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), platform_option(), 0);
-    return page;
+void page_scroll_view(Showcase* app, MimiNode parent) {
+  (void)app;
+  Page* p = ui_new(sizeof *p);
+  MimiNode page = ui_page(parent, p, NULL);
+  gallery(page);
+  playground(p, page);
+  platform_option(p, page);
 }

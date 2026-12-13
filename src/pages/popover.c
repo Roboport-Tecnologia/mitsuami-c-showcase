@@ -10,120 +10,149 @@
 #include <stdio.h>
 
 #include "pages.h"
-#include "ui.h"
 
-static struct {
-    bool branches, rename;
-    char name[256], draft[256];
-    uint32_t branches_popover, rename_popover, field, status;
-    uint64_t timer;
-} pop;
+typedef struct {
+  MimiBool32 branches, rename;
+  char name[256], draft[256];
+  MimiNode page, branches_popover, rename_popover, field, status;
+  UiTimer timer;
+} State;
 
-static void show_status(void)
-{
-    char text[300];
-    if (pop.branches)
-        snprintf(text, sizeof text, "Branches open: click outside or press Escape.");
-    else if (pop.rename)
-        snprintf(text, sizeof text, "Rename open: Escape cancels.");
-    else
-        snprintf(text, sizeof text, "The branch is %s.", pop.name);
-    ui_set_text(pop.status, MITSUAMI_TEXT_PROP_TEXT, text);
-    ui_set_bool(pop.branches_popover, MITSUAMI_BOOL_PROP_POPOVER_SHOWN, pop.branches);
-    ui_set_bool(pop.rename_popover, MITSUAMI_BOOL_PROP_POPOVER_SHOWN, pop.rename);
+static void show_status(State* s) {
+  if (s->branches)
+    mimiSetText(s->status, "Branches open: click outside or press Escape.");
+  else if (s->rename)
+    mimiSetText(s->status, "Rename open: Escape cancels.");
+  else
+    mimiSetTextf(s->status, MIMI_TEXT_PROPERTY_TEXT, "The branch is %s.",
+                 s->name);
+  mimiSetPopoverShown(s->branches_popover, s->branches);
+  mimiSetPopoverShown(s->rename_popover, s->rename);
 }
 
-static void reopen(void *user)
-{
-    (void)user;
-    pop.timer = 0;
-    pop.rename = true;
-    show_status();
+static void reopen(void* user, MimiNode node,
+                   const MimiEventDataBaseHeader* event) {
+  (void)node;
+  (void)event;
+  State* s = user;
+  /* A one-shot timer is let go as it fires. */
+  s->timer.timer = MIMI_NULL_HANDLE;
+  s->rename = MIMI_TRUE;
+  show_status(s);
 }
 
-static void stop(void)
-{
-    if (pop.timer)
-        mitsuami_cancel_timer(pop.timer);
-    pop.timer = 0;
+/* The user dismissed a popover. */
+static void branches_shown(void* user, MimiNode node,
+                           const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  const MimiEventDataPopoverShownChanged* changed =
+      mimiEventAsPopoverShownChanged(event);
+  if (!changed) return;
+  s->branches = changed->shown;
+  show_status(s);
 }
 
-enum { OPEN_BRANCHES, BRANCHES, OPEN_RENAME, RENAME_POPOVER, FIELD, RENAME, CLOSE_AND_REOPEN };
+static void rename_shown(void* user, MimiNode node,
+                         const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  const MimiEventDataPopoverShownChanged* changed =
+      mimiEventAsPopoverShownChanged(event);
+  if (!changed) return;
+  s->rename = changed->shown;
+  show_status(s);
+}
 
-static void pop_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    uintptr_t which = (uintptr_t)user;
-    if (event->kind == MITSUAMI_EVENT_KIND_POPOVER_SHOWN_CHANGED) {
-        /* The user dismissed it. */
-        *(which == BRANCHES ? &pop.branches : &pop.rename) = event->flag;
-    } else if (which == FIELD && event->kind == MITSUAMI_EVENT_KIND_CHANGED) {
-        ui_event_text(event, pop.draft, sizeof pop.draft);
-        return;
-    } else if (event->kind != MITSUAMI_EVENT_KIND_CLICK) {
-        return;
-    } else if (which == OPEN_BRANCHES) {
-        pop.branches = true;
-    } else if (which == OPEN_RENAME) {
-        /* Each opening starts from the name. */
-        snprintf(pop.draft, sizeof pop.draft, "%s", pop.name);
-        ui_set_text(pop.field, MITSUAMI_TEXT_PROP_VALUE, pop.draft);
-        pop.rename = true;
-    } else if (which == RENAME) {
-        snprintf(pop.name, sizeof pop.name, "%s", pop.draft);
-        pop.rename = false;
-    } else if (which == CLOSE_AND_REOPEN) {
-        pop.rename = false;
-        stop();
-        pop.timer = mitsuami_set_timer(100, false, reopen, NULL);
-    }
-    show_status();
+static void typed(void* user, MimiNode node,
+                  const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  const MimiEventDataTextChanged* changed = mimiEventAsTextChanged(event);
+  if (changed) snprintf(s->draft, sizeof s->draft, "%s", changed->text);
+}
+
+static void open_branches(void* user, MimiNode node,
+                          const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  if (!mimiEventAsClicked(event)) return;
+  s->branches = MIMI_TRUE;
+  show_status(s);
+}
+
+static void open_rename(void* user, MimiNode node,
+                        const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  if (!mimiEventAsClicked(event)) return;
+  /* Each opening starts from the name. */
+  snprintf(s->draft, sizeof s->draft, "%s", s->name);
+  mimiSetValue(s->field, s->draft);
+  s->rename = MIMI_TRUE;
+  show_status(s);
+}
+
+static void renamed(void* user, MimiNode node,
+                    const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  if (!mimiEventAsClicked(event)) return;
+  snprintf(s->name, sizeof s->name, "%s", s->draft);
+  s->rename = MIMI_FALSE;
+  show_status(s);
+}
+
+static void close_and_reopen(void* user, MimiNode node,
+                             const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  if (!mimiEventAsClicked(event)) return;
+  s->rename = MIMI_FALSE;
+  ui_timer_stop(&s->timer);
+  s->timer = ui_timer(s->page, 100, false, reopen, s);
+  show_status(s);
 }
 
 /* A button and the popover it shows, in a row: the popover's parent is
    what it points at. */
-static uint32_t with_popover(const char *label, uintptr_t opens, uint32_t popover)
-{
-    uint32_t row = ui_row(SP_NONE);
-    ui_add(row, ui_button(label, pop_event, (void *)opens), popover, 0);
-    return row;
+static MimiNode with_popover(MimiNode page, const char* label, void* opens,
+                             void* shown) {
+  MimiNode row = ui_row(page, MIMI_SPACING_NONE);
+  mimiButton(row, label, opens);
+  return mimiPopover(row, shown, .gap = UI_SP(SM));
 }
 
-static uint32_t popover(uintptr_t which)
-{
-    uint32_t id = ui_create(MITSUAMI_KIND_POPOVER);
-    ui_check(mitsuami_set_gap(id, mitsuami_spacing(SP_SM)), "gap");
-    ui_on(id, pop_event, (void *)which);
-    return id;
-}
+void page_popover(Showcase* app, MimiNode parent) {
+  (void)app;
+  State* s = ui_new(sizeof *s);
+  snprintf(s->name, sizeof s->name, "feature/popover");
+  s->page = ui_page(parent, s, NULL);
+  MimiLayoutInfo layout = {
+      .type = MIMI_TYPE_LAYOUT_INFO,
+      .mask = MIMI_LAYOUT_GAP_BIT | MIMI_LAYOUT_ALIGN_ITEMS_BIT,
+      .gap = UI_SP(LG),
+      .alignItems = MIMI_ALIGN_START};
+  mimiSetLayout(s->page, &layout);
 
-uint32_t page_popover(void)
-{
-    stop();
-    pop.branches = pop.rename = false;
-    snprintf(pop.name, sizeof pop.name, "feature/popover");
-    showcase_on_leave(stop);
+  s->branches_popover =
+      with_popover(s->page, "Contains in", ui_on(open_branches, s),
+                   ui_on(branches_shown, s));
+  ui_heading(s->branches_popover, "Branches");
+  mimiText(s->branches_popover, "main");
+  mimiText(s->branches_popover, "develop");
+  mimiText(s->branches_popover, "release/2026.22");
 
-    pop.branches_popover = popover(BRANCHES);
-    ui_add(pop.branches_popover, ui_heading("Branches"), ui_text("main"), ui_text("develop"),
-           ui_text("release/2026.22"), 0);
+  s->rename_popover =
+      with_popover(s->page, "Rename\xE2\x80\xA6", ui_on(open_rename, s),
+                   ui_on(rename_shown, s));
+  s->field = mimiTextInput(s->rename_popover, .userData = ui_on(typed, s),
+                           .width = UI_PT(240));
+  mimiSetA11yLabel(s->field, "Name");
+  mimiButton(s->rename_popover, "Rename", ui_on(renamed, s));
+  mimiButton(s->rename_popover, "Close and Reopen", ui_on(close_and_reopen, s));
 
-    pop.rename_popover = popover(RENAME_POPOVER);
-    pop.field = ui_create(MITSUAMI_KIND_TEXT_INPUT);
-    ui_set_text(pop.field, MITSUAMI_TEXT_PROP_A11Y_LABEL, "Name");
-    ui_check(mitsuami_set_size(pop.field, mitsuami_px(240), mitsuami_auto()), "size");
-    ui_on(pop.field, pop_event, (void *)FIELD);
-    ui_add(pop.rename_popover, pop.field, ui_button("Rename", pop_event, (void *)RENAME),
-           ui_button("Close and Reopen", pop_event, (void *)CLOSE_AND_REOPEN), 0);
-
-    pop.status = ui_text("");
-    ui_set_text(pop.status, MITSUAMI_TEXT_PROP_TEST_ID, "status");
-    show_status();
-
-    uint32_t page = ui_column(SP_LG);
-    ui_padding(page, SP_XL);
-    ui_check(mitsuami_set_align_items(page, 1), "align");
-    ui_add(page, with_popover("Contains in", OPEN_BRANCHES, pop.branches_popover),
-           with_popover("Rename\xE2\x80\xA6", OPEN_RENAME, pop.rename_popover), pop.status, 0);
-    return page;
+  s->status = mimiText(s->page, "");
+  mimiSetTestId(s->status, "status");
+  show_status(s);
 }

@@ -3,157 +3,277 @@
    - a playground: a new password and its confirmation, which must match
      (the confirmation has an error while they don't), and a switch to
      turn the fields off.
-   - a raw platform setting: GTK's peek icon. */
+   - a raw platform setting, on the native field: GTK's peek icon, AppKit's
+     field that echoes no bullets, Kirigami's showPassword, WinUI's
+     PasswordChar (untested: only compiled). */
 
-#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#if defined(__APPLE__)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
+
+#include <mitsuami/mitsuami_rop_qt_native.h>
+#include <mitsuami/mitsuami_rop_winui_native.h>
+
 #include "pages.h"
-#include "ui.h"
 
-static uint32_t field(uint32_t kind, const char *label, const char *placeholder)
-{
-    uint32_t id = ui_create(kind);
-    ui_set_text(id, MITSUAMI_TEXT_PROP_A11Y_LABEL, label);
-    if (placeholder)
-        ui_set_text(id, MITSUAMI_TEXT_PROP_PLACEHOLDER, placeholder);
-    return id;
+/* Text of any length, kept in the page's state: freed with it. */
+static void keep(char** kept, const char* text) {
+  size_t size = strlen(text) + 1;
+  char* grown = realloc(*kept, size);
+  if (!grown) abort();
+  memcpy(grown, text, size);
+  *kept = grown;
 }
 
-static struct {
-    char user[256], password[256];
-    uint32_t caption, button;
-} sign;
-
-static void submit(void)
-{
-    if (!sign.password[0])
-        return;
-    char text[300];
-    if (sign.user[0])
-        snprintf(text, sizeof text, "Signed in as %s", sign.user);
-    else
-        snprintf(text, sizeof text, "Signed in");
-    ui_set_text(sign.caption, MITSUAMI_TEXT_PROP_TEXT, text);
+static MimiNode field(MimiNode parent, MimiNodeKind kind, const char* label,
+                      const char* placeholder, void* on) {
+  MimiNode node = kind == MIMI_NODE_KIND_PASSWORD_INPUT
+                      ? mimiPasswordInput(parent, .userData = on)
+                      : mimiTextInput(parent, .userData = on);
+  mimiSetA11yLabel(node, label);
+  if (placeholder) mimiSetPlaceholder(node, placeholder);
+  return node;
 }
 
-enum { USER, PASSWORD, BUTTON };
+typedef struct {
+  char *user, *password;
+  MimiNode caption, button;
+} Sign;
 
-static void sign_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    uintptr_t which = (uintptr_t)user;
-    if ((which == PASSWORD && event->kind == MITSUAMI_EVENT_KIND_SUBMIT) ||
-        (which == BUTTON && event->kind == MITSUAMI_EVENT_KIND_CLICK)) {
-        submit();
-    } else if (event->kind == MITSUAMI_EVENT_KIND_CHANGED) {
-        ui_event_text(event, which == USER ? sign.user : sign.password, sizeof sign.user);
-        ui_set_bool(sign.button, MITSUAMI_BOOL_PROP_ENABLED, sign.password[0] != '\0');
-    }
+static void submit(Sign* s) {
+  if (!s->password[0]) return;
+  if (s->user[0])
+    mimiSetTextf(s->caption, MIMI_TEXT_PROPERTY_TEXT, "Signed in as %s",
+                 s->user);
+  else
+    mimiSetText(s->caption, "Signed in");
 }
 
-static uint32_t sign_in(void)
-{
-    sign.user[0] = sign.password[0] = '\0';
-    uint32_t section = ui_section("Sign in");
-    uint32_t form = ui_form();
-    uint32_t user = field(MITSUAMI_KIND_TEXT_INPUT, "User", "Name or email");
-    ui_on(user, sign_event, (void *)USER);
-    uint32_t password = field(MITSUAMI_KIND_PASSWORD_INPUT, "Password", "Required");
-    ui_on(password, sign_event, (void *)PASSWORD);
-    ui_add(form, ui_text("User"), user, ui_text("Password"), password, 0);
-    sign.caption = ui_caption("Press Return in the password field to sign in");
-    ui_check(mitsuami_set_grow(sign.caption, 1), "grow");
-    sign.button = ui_button("Sign in", sign_event, (void *)BUTTON);
-    ui_set_enum(sign.button, MITSUAMI_ENUM_PROP_BUTTON_ROLE, 1);
-    ui_set_bool(sign.button, MITSUAMI_BOOL_PROP_ENABLED, false);
-    uint32_t row = ui_row(SP_MD);
-    ui_add(row, sign.caption, sign.button, 0);
-    ui_add(section, form, row, 0);
-    return section;
+static void user_changed(void* user, MimiNode node,
+                         const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Sign* s = user;
+  const MimiEventDataTextChanged* changed = mimiEventAsTextChanged(event);
+  if (changed) keep(&s->user, changed->text);
 }
 
-static struct {
-    char new_password[256], confirm[256];
-    uint32_t new_field, confirm_field, caption;
-} play;
-
-static void show_match(void)
-{
-    size_t length = 0;
-    for (const unsigned char *p = (const unsigned char *)play.new_password; *p; p++)
-        length += (*p & 0xc0) != 0x80;
-    bool match = strcmp(play.new_password, play.confirm) == 0;
-    ui_set_text(play.confirm_field, MITSUAMI_TEXT_PROP_ERROR,
-                play.confirm[0] && !match ? "The passwords don't match" : "");
-    char text[128];
-    if (!play.new_password[0])
-        snprintf(text, sizeof text, "Type a new password");
-    else if (!play.confirm[0])
-        snprintf(text, sizeof text, "%zu characters; now confirm it", length);
-    else
-        snprintf(text, sizeof text, "%zu characters; they %s", length, match ? "match" : "don't match");
-    ui_set_text(play.caption, MITSUAMI_TEXT_PROP_TEXT, text);
+static void password_event(void* user, MimiNode node,
+                           const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Sign* s = user;
+  const MimiEventDataTextChanged* changed = mimiEventAsTextChanged(event);
+  if (mimiEventAsSubmitted(event)) {
+    submit(s);
+  } else if (changed) {
+    keep(&s->password, changed->text);
+    mimiSetEnabled(s->button, s->password[0] != '\0');
+  }
 }
 
-enum { NEW, CONFIRM, ENABLED };
-
-static void play_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    if (event->kind != MITSUAMI_EVENT_KIND_CHANGED)
-        return;
-    switch ((uintptr_t)user) {
-    case NEW:
-        ui_event_text(event, play.new_password, sizeof play.new_password);
-        break;
-    case CONFIRM:
-        ui_event_text(event, play.confirm, sizeof play.confirm);
-        break;
-    case ENABLED:
-        ui_set_bool(play.new_field, MITSUAMI_BOOL_PROP_ENABLED, event->flag);
-        ui_set_bool(play.confirm_field, MITSUAMI_BOOL_PROP_ENABLED, event->flag);
-        return;
-    }
-    show_match();
+static void sign_clicked(void* user, MimiNode node,
+                         const MimiEventDataBaseHeader* event) {
+  (void)node;
+  if (mimiEventAsClicked(event)) submit(user);
 }
 
-static uint32_t playground(void)
-{
-    play.new_password[0] = play.confirm[0] = '\0';
-    uint32_t section = ui_section("Try it");
-    uint32_t form = ui_form();
-    play.new_field = field(MITSUAMI_KIND_PASSWORD_INPUT, "New password", NULL);
-    ui_on(play.new_field, play_event, (void *)NEW);
-    play.confirm_field = field(MITSUAMI_KIND_PASSWORD_INPUT, "Confirm password", NULL);
-    ui_on(play.confirm_field, play_event, (void *)CONFIRM);
-    uint32_t enabled = ui_labelled(MITSUAMI_KIND_SWITCH, "Enabled");
-    ui_set_bool(enabled, MITSUAMI_BOOL_PROP_CHECKED, true);
-    ui_on(enabled, play_event, (void *)ENABLED);
-    ui_add(form, ui_text("New"), play.new_field, ui_text("Confirm"), play.confirm_field, ui_text("Enabled"), enabled,
-           0);
-    play.caption = ui_caption("");
-    show_match();
-    ui_add(section, form, play.caption, 0);
-    return section;
+static void sign_in(Sign* s, MimiNode page) {
+  keep(&s->user, "");
+  keep(&s->password, "");
+  MimiNode section = ui_section(page, "Sign in");
+  MimiNode form = ui_form(section);
+  mimiText(form, "User");
+  field(form, MIMI_NODE_KIND_TEXT_INPUT, "User", "Name or email",
+        ui_on(user_changed, s));
+  mimiText(form, "Password");
+  field(form, MIMI_NODE_KIND_PASSWORD_INPUT, "Password", "Required",
+        ui_on(password_event, s));
+  MimiNode row = ui_row(section, MIMI_SPACING_MD);
+  s->caption =
+      mimiText(row, "Press Return in the password field to sign in", .grow = 1);
+  mimiSetTextStyle(s->caption, MIMI_TEXT_STYLE_CAPTION);
+  s->button = mimiButton(row, "Sign in", ui_on(sign_clicked, s));
+  mimiSetButtonRole(s->button, MIMI_BUTTON_ROLE_DEFAULT);
+  mimiSetEnabled(s->button, MIMI_FALSE);
 }
 
-static uint32_t platform_option(void)
-{
-    uint32_t section = ui_section("A platform option");
-    uint32_t plain = field(MITSUAMI_KIND_PASSWORD_INPUT, "Plain", NULL);
-    ui_set_text(plain, MITSUAMI_TEXT_PROP_VALUE, "correct horse");
-    uint32_t tweaked = field(MITSUAMI_KIND_PASSWORD_INPUT, "Tweaked", NULL);
-    ui_set_text(tweaked, MITSUAMI_TEXT_PROP_VALUE, "correct horse");
-    bool gtk = ui_gtk_set_int(tweaked, "gtk_password_entry_set_show_peek_icon", 1);
-    ui_add(section, plain, tweaked, 0);
-    ui_add(section, ui_caption(gtk ? "GTK: show-peek-icon adds the eye button that shows the password." : "This port sets it on GTK only."), 0);
-    return section;
+typedef struct {
+  char *new_password, *confirm;
+  MimiNode new_field, confirm_field, caption;
+} Play;
+
+static void show_match(Play* p) {
+  unsigned long length = 0;
+  for (const unsigned char* c = (const unsigned char*)p->new_password; *c; c++)
+    length += (*c & 0xc0) != 0x80;
+  bool match = strcmp(p->new_password, p->confirm) == 0;
+  mimiSetError(p->confirm_field,
+               p->confirm[0] && !match ? "The passwords don't match" : "");
+  if (!p->new_password[0])
+    mimiSetText(p->caption, "Type a new password");
+  else if (!p->confirm[0])
+    mimiSetTextf(p->caption, MIMI_TEXT_PROPERTY_TEXT,
+                 "%lu characters; now confirm it", length);
+  else
+    mimiSetTextf(p->caption, MIMI_TEXT_PROPERTY_TEXT, "%lu characters; they %s",
+                 length, match ? "match" : "don't match");
 }
 
-uint32_t page_password_input(void)
-{
-    uint32_t page = ui_page();
-    ui_add(page, sign_in(), playground(), platform_option(), 0);
-    return page;
+static void new_changed(void* user, MimiNode node,
+                        const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Play* p = user;
+  const MimiEventDataTextChanged* changed = mimiEventAsTextChanged(event);
+  if (!changed) return;
+  keep(&p->new_password, changed->text);
+  show_match(p);
+}
+
+static void confirm_changed(void* user, MimiNode node,
+                            const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Play* p = user;
+  const MimiEventDataTextChanged* changed = mimiEventAsTextChanged(event);
+  if (!changed) return;
+  keep(&p->confirm, changed->text);
+  show_match(p);
+}
+
+static void enabled_toggled(void* user, MimiNode node,
+                            const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Play* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (!toggled) return;
+  mimiSetEnabled(p->new_field, toggled->checked);
+  mimiSetEnabled(p->confirm_field, toggled->checked);
+}
+
+static void playground(Play* p, MimiNode page) {
+  keep(&p->new_password, "");
+  keep(&p->confirm, "");
+  MimiNode section = ui_section(page, "Try it");
+  MimiNode form = ui_form(section);
+  mimiText(form, "New");
+  p->new_field = field(form, MIMI_NODE_KIND_PASSWORD_INPUT, "New password",
+                       NULL, ui_on(new_changed, p));
+  mimiText(form, "Confirm");
+  p->confirm_field = field(form, MIMI_NODE_KIND_PASSWORD_INPUT,
+                           "Confirm password", NULL, ui_on(confirm_changed, p));
+  mimiText(form, "Enabled");
+  MimiNode enabled = mimiSwitch(form, "Enabled", ui_on(enabled_toggled, p));
+  mimiSetChecked(enabled, MIMI_TRUE);
+  p->caption = ui_caption(section, "");
+  show_match(p);
+}
+
+/* The platform's own setting for a field, past what mitsuami's props say.
+   It runs again when they change: setting the same again changes
+   nothing. */
+#if defined(__APPLE__)
+static void no_bullets(MimiNode node, void* field, void* user) {
+  (void)node;
+  (void)user;
+  void* cell =
+      ((void* (*)(void*, SEL))objc_msgSend)(field, sel_registerName("cell"));
+  Class secure = (Class)objc_getClass("NSSecureTextFieldCell");
+  if (!cell || !secure ||
+      !((BOOL (*)(void*, SEL, Class))objc_msgSend)(
+          cell, sel_registerName("isKindOfClass:"), secure))
+    return;
+  ((void (*)(void*, SEL, BOOL))objc_msgSend)(
+      cell, sel_registerName("setEchosBullets:"), NO);
+}
+#endif
+
+#if defined(SHOWCASE_KDE)
+/* `set` is the extension's setter, looked up when the page is built: a
+   tweak makes no mimi calls. */
+static void shown(MimiNode node, void* item, void* user) {
+  (void)node;
+  const PFN_mimiSetQtBoolPropertyROP* set = user;
+  ui_check((*set)(item, "showPassword", MIMI_TRUE), "showPassword");
+}
+#elif defined(_WIN32)
+/* `set` is the extension's setter, looked up when the page is built: a
+   tweak makes no mimi calls. */
+static void asterisks(MimiNode node, void* element, void* user) {
+  (void)node;
+  const PFN_mimiSetWinUiPropertyROP* set = user;
+  ui_check((*set)(element, "PasswordChar", "*"), "PasswordChar");
+}
+#endif
+
+static void platform_option(PFN_mimiSetQtBoolPropertyROP* qt,
+                            PFN_mimiSetWinUiPropertyROP* winui, MimiNode page) {
+  (void)qt;
+  (void)winui;
+  MimiNode section = ui_section(page, "A platform option");
+  MimiNode plain =
+      field(section, MIMI_NODE_KIND_PASSWORD_INPUT, "Plain", NULL, NULL);
+  mimiSetValue(plain, "correct horse");
+  MimiNode tweaked =
+      field(section, MIMI_NODE_KIND_PASSWORD_INPUT, "Tweaked", NULL, NULL);
+  mimiSetValue(tweaked, "correct horse");
+#if defined(__APPLE__)
+  const char* about =
+      ui_appkit_tweak(tweaked, no_bullets, NULL)
+          ? "AppKit: echosBullets off shows nothing as you type, not even "
+            "bullets."
+          : "This port doesn't set it here.";
+#elif defined(_WIN32)
+  *winui =
+      (PFN_mimiSetWinUiPropertyROP)ui_proc(tweaked, "mimiSetWinUiPropertyROP");
+  const char* about = *winui && ui_winui_tweak(tweaked, asterisks, winui)
+                          ? "WinUI: PasswordChar hides the text behind "
+                            "asterisks instead of dots."
+                          : "This port doesn't set it here.";
+#elif defined(SHOWCASE_KDE)
+  *qt = (PFN_mimiSetQtBoolPropertyROP)ui_proc(tweaked,
+                                              "mimiSetQtBoolPropertyROP");
+  const char* about = *qt && ui_qt_tweak(tweaked, shown, qt)
+                          ? "Kirigami: showPassword starts with the password "
+                            "shown; the eye button hides it."
+                          : "This port doesn't set it here.";
+#else
+  static const UiGtkInt peek = {"gtk_password_entry_set_show_peek_icon", 1};
+  const char* about = ui_gtk_set_int(tweaked, &peek)
+                          ? "GTK: show-peek-icon adds the eye button that "
+                            "shows the password."
+                          : "This port doesn't set it here.";
+#endif
+  ui_caption(section, about);
+}
+
+typedef struct {
+  Sign sign;
+  Play play;
+  /* The platform option's Qt setter. */
+  PFN_mimiSetQtBoolPropertyROP qt;
+  /* Its WinUI setter. */
+  PFN_mimiSetWinUiPropertyROP winui;
+} State;
+
+/* Frees what was typed. */
+static void gone(void* user, MimiNode node,
+                 const MimiEventDataBaseHeader* event) {
+  (void)node;
+  (void)event;
+  State* s = user;
+  free(s->sign.user);
+  free(s->sign.password);
+  free(s->play.new_password);
+  free(s->play.confirm);
+}
+
+void page_password_input(Showcase* app, MimiNode parent) {
+  (void)app;
+  State* s = ui_new(sizeof *s);
+  MimiNode page = ui_page(parent, s, gone);
+  sign_in(&s->sign, page);
+  playground(&s->play, page);
+  platform_option(&s->qt, &s->winui, page);
 }

@@ -7,181 +7,308 @@
    - Drag a tab to another place: the notes' order follows.
    - The new-tab button opens an empty note, and chooses it.
    - "Tabs" picks where they show.
-   Left out: WinUI's "chosen tab in the content's colour", a tweak on
-   Windows only, which would take COM calls this port doesn't make. */
+   - A raw platform setting: on Windows, "Chosen tab in the content's
+     colour" merges theme resources into the TabView, giving the chosen tab
+     and the strip Mica's solid colour (untested: only compiled). The tabs
+     are made again to change it, as Rust makes them again.
+   Notes and their text are as many and as long as you like. */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-#include "pages.h"
-#include "ui.h"
+#if defined(_WIN32)
+#include <mitsuami/mitsuami_rop_winui_native.h>
+#endif
 
-#define MAX_NOTES 32
+#include "pages.h"
 
 typedef struct {
-    unsigned id;
-    char name[64];
-    char text[4096];
-    /* Changed since it was opened; asked to close once with changes. */
-    bool edited, asked;
+  unsigned id;
+  char* name;
+  char* text;
+  /* Changed since it was opened; asked to close once with changes. */
+  MimiBool32 edited, asked;
 } Note;
 
-static struct {
-    Note notes[MAX_NOTES];
-    size_t count;
-    size_t current;
-    unsigned next;
-    char titles[MAX_NOTES][128];
-    uint32_t tabs, area, empty;
-} pad;
+typedef struct {
+  Note* notes;
+  uint32_t count, capacity, current;
+  unsigned next;
+  MimiNode page, tabs, area, empty;
+  MimiDocumentTabsStyle style;
+#if defined(_WIN32)
+  /* Looked up as the page is built: a tweak can make no mimi calls. */
+  PFN_mimiMergeWinUiResourcesROP merge;
+  /* The TabView merged into, so a tweak run again merges once. */
+  void* merged;
+  MimiNode about;
+#endif
+} State;
 
-static void add_note(unsigned id, const char *name, const char *text)
-{
-    Note *note = &pad.notes[pad.count++];
-    memset(note, 0, sizeof *note);
-    note->id = id;
-    snprintf(note->name, sizeof note->name, "%s", name);
-    snprintf(note->text, sizeof note->text, "%s", text);
+static char* copy(const char* text) {
+  size_t size = strlen(text) + 1;
+  char* out = malloc(size);
+  if (!out) {
+    fputs("showcase: out of memory\n", stderr);
+    abort();
+  }
+  return memcpy(out, text, size);
+}
+
+static void add_note(State* s, unsigned id, const char* name,
+                     const char* text) {
+  if (s->count == s->capacity) {
+    uint32_t capacity = s->capacity ? s->capacity * 2 : 8;
+    Note* notes = realloc(s->notes, capacity * sizeof *notes);
+    if (!notes) {
+      fputs("showcase: out of memory\n", stderr);
+      abort();
+    }
+    s->notes = notes;
+    s->capacity = capacity;
+  }
+  Note* note = &s->notes[s->count++];
+  memset(note, 0, sizeof *note);
+  note->id = id;
+  note->name = copy(name);
+  note->text = copy(text);
+}
+
+static void free_note(Note* note) {
+  free(note->name);
+  free(note->text);
+}
+
+static void gone(void* user, MimiNode node,
+                 const MimiEventDataBaseHeader* event) {
+  (void)node;
+  (void)event;
+  State* s = user;
+  for (uint32_t i = 0; i < s->count; i++) free_note(&s->notes[i]);
+  free(s->notes);
 }
 
 /* Its tab's title: marked while it has changes, as editors mark them. */
-static void show(void)
-{
-    const char *titles[MAX_NOTES];
-    for (size_t i = 0; i < pad.count; i++) {
-        const Note *note = &pad.notes[i];
-        if (note->asked)
-            snprintf(pad.titles[i], sizeof pad.titles[i], "%s (close again to discard)", note->name);
-        else if (note->edited)
-            snprintf(pad.titles[i], sizeof pad.titles[i], "\xE2\x80\xA2 %s", note->name);
-        else
-            snprintf(pad.titles[i], sizeof pad.titles[i], "%s", note->name);
-        titles[i] = pad.titles[i];
-    }
-    ui_set_strings(pad.tabs, MITSUAMI_STRINGS_PROP_TAB_TITLES, titles, pad.count);
-    if (pad.current >= pad.count && pad.count)
-        pad.current = pad.count - 1;
-    ui_set_index(pad.tabs, pad.count ? (ptrdiff_t)pad.current : -1);
-    ui_check(mitsuami_set_hidden(pad.area, pad.count == 0), "hidden");
-    ui_check(mitsuami_set_hidden(pad.empty, pad.count != 0), "hidden");
-    if (pad.count)
-        ui_set_text(pad.area, MITSUAMI_TEXT_PROP_VALUE, pad.notes[pad.current].text);
+static char* title(const Note* note) {
+  const char* format = note->asked    ? "%s (close again to discard)"
+                       : note->edited ? "\xE2\x80\xA2 %s"
+                                      : "%s";
+  int size = snprintf(NULL, 0, format, note->name);
+  char* out = malloc((size_t)size + 1);
+  if (!out) {
+    fputs("showcase: out of memory\n", stderr);
+    abort();
+  }
+  snprintf(out, (size_t)size + 1, format, note->name);
+  return out;
 }
 
-static void tabs_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)user;
-    (void)node;
-    size_t index = (size_t)event->index;
-    switch (event->kind) {
-    case MITSUAMI_EVENT_KIND_CHANGED:
-        pad.current = index;
-        break;
-    case MITSUAMI_EVENT_KIND_TAB_CLOSE_REQUESTED: {
-        if (index >= pad.count)
-            return;
-        Note *note = &pad.notes[index];
-        if (note->edited && !note->asked) {
-            note->asked = true;
-        } else {
-            memmove(note, note + 1, (pad.count - index - 1) * sizeof(Note));
-            pad.count--;
-            if (pad.current > index)
-                pad.current--;
-        }
-        break;
-    }
-    case MITSUAMI_EVENT_KIND_TAB_MOVED: {
-        size_t to = (size_t)event->to;
-        if (index >= pad.count || to >= pad.count)
-            return;
-        unsigned current = pad.notes[pad.current].id;
-        Note moved = pad.notes[index];
-        memmove(&pad.notes[index], &pad.notes[index + 1], (pad.count - index - 1) * sizeof(Note));
-        memmove(&pad.notes[to + 1], &pad.notes[to], (pad.count - 1 - to) * sizeof(Note));
-        pad.notes[to] = moved;
-        for (size_t i = 0; i < pad.count; i++)
-            if (pad.notes[i].id == current)
-                pad.current = i;
-        break;
-    }
-    case MITSUAMI_EVENT_KIND_NEW_TAB_REQUESTED: {
-        if (pad.count == MAX_NOTES)
-            return;
-        char name[32];
-        snprintf(name, sizeof name, "Untitled %u", pad.next - 3);
-        add_note(pad.next++, name, "");
-        pad.current = pad.count - 1;
-        break;
-    }
-    default:
-        return;
-    }
-    show();
+static void show(State* s) {
+  char** titles = s->count ? malloc(s->count * sizeof *titles) : NULL;
+  if (s->count && !titles) {
+    fputs("showcase: out of memory\n", stderr);
+    abort();
+  }
+  for (uint32_t i = 0; i < s->count; i++) titles[i] = title(&s->notes[i]);
+  mimiSetTabTitles(s->tabs, s->count, (const char* const*)titles);
+  for (uint32_t i = 0; i < s->count; i++) free(titles[i]);
+  free(titles);
+  if (s->current >= s->count && s->count) s->current = s->count - 1;
+  mimiSetSelected(s->tabs, s->count ? (int32_t)s->current : -1);
+  mimiSetHidden(s->area, s->count == 0);
+  mimiSetHidden(s->empty, s->count != 0);
+  if (s->count) mimiSetValue(s->area, s->notes[s->current].text);
 }
 
-static void typed(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)user;
-    (void)node;
-    if (event->kind != MITSUAMI_EVENT_KIND_CHANGED || pad.current >= pad.count)
-        return;
-    char text[4096];
-    ui_event_text(event, text, sizeof text);
-    Note *note = &pad.notes[pad.current];
-    if (strcmp(note->text, text) == 0)
-        return;
-    snprintf(note->text, sizeof note->text, "%s", text);
-    bool was = note->edited && !note->asked;
-    note->edited = true;
-    note->asked = false;
-    if (!was)
-        show();
+static void close_tab(State* s, uint32_t index) {
+  if (index >= s->count) return;
+  Note* note = &s->notes[index];
+  if (note->edited && !note->asked) {
+    note->asked = MIMI_TRUE;
+  } else {
+    free_note(note);
+    memmove(note, note + 1, (s->count - index - 1) * sizeof(Note));
+    s->count--;
+    if (s->current > index) s->current--;
+  }
 }
 
-static void style_changed(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)user;
-    (void)node;
-    if (event->kind == MITSUAMI_EVENT_KIND_CHANGED)
-        ui_set_enum(pad.tabs, MITSUAMI_ENUM_PROP_DOCUMENT_TABS_STYLE, (uint32_t)event->index);
+static void move_tab(State* s, uint32_t from, uint32_t to) {
+  if (from >= s->count || to >= s->count) return;
+  unsigned current = s->notes[s->current].id;
+  Note moved = s->notes[from];
+  memmove(&s->notes[from], &s->notes[from + 1],
+          (s->count - from - 1) * sizeof(Note));
+  memmove(&s->notes[to + 1], &s->notes[to], (s->count - 1 - to) * sizeof(Note));
+  s->notes[to] = moved;
+  for (uint32_t i = 0; i < s->count; i++)
+    if (s->notes[i].id == current) s->current = i;
 }
 
-uint32_t page_document_tabs(void)
-{
-    static const char *const styles[] = {"The platform's place", "A strip", "The window's", "The title's row"};
-    pad.count = 0;
-    add_note(1, "Groceries", "Milk\nEggs\nBread\n");
-    add_note(2, "Ideas", "A notepad with tabs.\n");
-    add_note(3, "Todo", "Write the docs.\n");
-    pad.current = 0;
-    pad.next = 4;
+static void tabs_event(void* user, MimiNode node,
+                       const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  const MimiEventDataSelectionChanged* chosen =
+      mimiEventAsSelectionChanged(event);
+  const MimiEventDataTabCloseRequested* closed =
+      mimiEventAsTabCloseRequested(event);
+  const MimiEventDataTabMoved* moved = mimiEventAsTabMoved(event);
+  if (chosen) {
+    s->current = chosen->index;
+  } else if (closed) {
+    close_tab(s, closed->index);
+  } else if (moved) {
+    move_tab(s, moved->fromIndex, moved->toIndex);
+  } else if (mimiEventAsNewTabRequested(event)) {
+    char name[32];
+    snprintf(name, sizeof name, "Untitled %u", s->next - 3);
+    add_note(s, s->next++, name, "");
+    s->current = s->count - 1;
+  } else {
+    return;
+  }
+  show(s);
+}
 
-    pad.tabs = ui_create(MITSUAMI_KIND_DOCUMENT_TABS);
-    ui_set_bool(pad.tabs, MITSUAMI_BOOL_PROP_TABS_CLOSABLE, true);
-    ui_set_bool(pad.tabs, MITSUAMI_BOOL_PROP_TABS_REORDERABLE, true);
-    ui_set_bool(pad.tabs, MITSUAMI_BOOL_PROP_NEW_TAB_BUTTON, true);
-    ui_on(pad.tabs, tabs_event, NULL);
+static void typed(void* user, MimiNode node,
+                  const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  const MimiEventDataTextChanged* changed = mimiEventAsTextChanged(event);
+  if (!changed || s->current >= s->count) return;
+  Note* note = &s->notes[s->current];
+  if (strcmp(note->text, changed->text) == 0) return;
+  free(note->text);
+  note->text = copy(changed->text);
+  MimiBool32 was = note->edited && !note->asked;
+  note->edited = MIMI_TRUE;
+  note->asked = MIMI_FALSE;
+  if (!was) show(s);
+}
 
-    pad.area = ui_create(MITSUAMI_KIND_TEXT_AREA);
-    ui_set_text(pad.area, MITSUAMI_TEXT_PROP_A11Y_LABEL, "Note");
-    ui_check(mitsuami_set_grow(pad.area, 1), "grow");
-    ui_on(pad.area, typed, NULL);
-    pad.empty = ui_text("No notes open: the new-tab button opens one.");
-    show();
+#if defined(_WIN32)
+/* The chosen tab's and the strip's theme resources in Mica's solid colour
+   (an inactive window's background), light and dark, as Rust's
+   tab_in_content_colour. The others keep theirs. */
+#define SELECTED                                                   \
+  "<StaticResource x:Key=\"TabViewItemHeaderBackgroundSelected\" " \
+  "ResourceKey=\"SolidBackgroundFillColorBaseBrush\"/>"            \
+  "<StaticResource x:Key=\"TabViewBackground\" "                   \
+  "ResourceKey=\"SolidBackgroundFillColorBaseBrush\"/>"
+static const char colours[] =
+    "<ResourceDictionary "
+    "xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" "
+    "xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">"
+    "<ResourceDictionary.ThemeDictionaries>"
+    "<ResourceDictionary x:Key=\"Default\">" SELECTED
+    "</ResourceDictionary>"
+    "<ResourceDictionary x:Key=\"Light\">" SELECTED
+    "</ResourceDictionary>"
+    "</ResourceDictionary.ThemeDictionaries>"
+    "</ResourceDictionary>";
+#undef SELECTED
 
-    uint32_t row = ui_row(SP_MD);
-    uint32_t style = ui_select("Tabs", styles, UI_LEN(styles), 0);
-    ui_on(style, style_changed, NULL);
-    ui_add(row, ui_text("Tabs"), style, 0);
+static void in_content_colour(MimiNode node, void* view, void* user) {
+  (void)node;
+  State* s = user;
+  if (s->merged == view) return;
+  ui_check(s->merge(view, colours), "tab colours");
+  s->merged = view;
+}
+#endif
 
-    /* No gap after the tabs: where they're the window's, they take no room
-       here. */
-    uint32_t body = ui_column(SP_MD);
-    ui_check(mitsuami_set_grow(body, 1), "grow");
-    ui_add(body, pad.area, pad.empty, row, 0);
-    uint32_t page = ui_column(SP_NONE);
-    ui_check(mitsuami_set_min_size(page, mitsuami_auto(), mitsuami_px(600)), "min size");
-    ui_add(page, pad.tabs, body, 0);
-    return page;
+/* The tabs, first in the page: made again when their tweak changes, as
+   tweaks apply as a node is made. */
+static void make_tabs(State* s, MimiBool32 tweaked) {
+  (void)tweaked;
+  if (s->tabs != MIMI_NULL_HANDLE) mimiDestroyNode(s->tabs);
+  s->tabs = mimiDocumentTabs(s->page, ui_on(tabs_event, s));
+  mimiInsertChild(s->page, s->tabs, 0);
+  mimiSetTabsClosable(s->tabs, MIMI_TRUE);
+  mimiSetTabsReorderable(s->tabs, MIMI_TRUE);
+  mimiSetNewTabButton(s->tabs, MIMI_TRUE);
+  mimiSetDocumentTabsStyle(s->tabs, s->style);
+#if defined(_WIN32)
+  s->merged = NULL;
+  if (tweaked) ui_winui_tweak(s->tabs, in_content_colour, s);
+#endif
+}
+
+static void style_chosen(void* user, MimiNode node,
+                         const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  const MimiEventDataSelectionChanged* chosen =
+      mimiEventAsSelectionChanged(event);
+  if (!chosen) return;
+  s->style = (MimiDocumentTabsStyle)chosen->index;
+  mimiSetDocumentTabsStyle(s->tabs, s->style);
+}
+
+#if defined(_WIN32)
+static void tweak_toggled(void* user, MimiNode node,
+                          const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (!toggled) return;
+  make_tabs(s, toggled->checked);
+  show(s);
+  mimiSetHidden(s->about, !toggled->checked);
+}
+#endif
+
+void page_document_tabs(Showcase* app, MimiNode parent) {
+  (void)app;
+  static const char* const styles[] = {"The platform's place", "A strip",
+                                       "The window's", "The title's row"};
+  State* s = ui_new(sizeof *s);
+  MimiNode page = s->page = ui_page(parent, s, gone);
+  add_note(s, 1, "Groceries", "Milk\nEggs\nBread\n");
+  add_note(s, 2, "Ideas", "A notepad with tabs.\n");
+  add_note(s, 3, "Todo", "Write the docs.\n");
+  s->next = 4;
+
+  MimiLayoutInfo layout = {.type = MIMI_TYPE_LAYOUT_INFO,
+                           .mask = MIMI_LAYOUT_GAP_BIT |
+                                   MIMI_LAYOUT_PADDING_BIT |
+                                   MIMI_LAYOUT_GROW_BIT,
+                           .gap = UI_PT(0),
+                           .padding = mimiEdgesAll(UI_PT(0)),
+                           .grow = 1};
+  mimiSetLayout(page, &layout);
+
+  make_tabs(s, MIMI_FALSE);
+
+  /* No gap after the tabs: where they're the window's, they take no room
+     here. */
+  MimiNode body = mimiColumn(page, .gap = UI_SP(MD), .grow = 1);
+  s->area = mimiTextArea(body, .userData = ui_on(typed, s), .grow = 1);
+  mimiSetA11yLabel(s->area, "Note");
+  s->empty = mimiText(body, "No notes open: the new-tab button opens one.");
+  show(s);
+
+  MimiNode row = ui_row(body, MIMI_SPACING_MD);
+  mimiText(row, "Tabs");
+  MimiNode style = mimiSelect(row, ui_on(style_chosen, s));
+  mimiSetLabel(style, "Tabs");
+  mimiSetOptions(style, UI_LEN(styles), styles);
+  mimiSetSelected(style, 0);
+#if defined(_WIN32)
+  s->merge = (PFN_mimiMergeWinUiResourcesROP)ui_proc(
+      page, "mimiMergeWinUiResourcesROP");
+  if (s->merge && ui_proc(page, "mimiSetWinUiTweakROP")) {
+    static const char chosen[] = "Chosen tab in the content's colour";
+    MimiNode option = ui_row(row, MIMI_SPACING_SM);
+    mimiText(option, chosen);
+    mimiSwitch(option, chosen, ui_on(tweak_toggled, s));
+    s->about = ui_caption(body,
+                          "WinUI: the chosen tab and the title bar in the "
+                          "window's background, as Terminal's tab takes its "
+                          "terminal's colour.");
+    mimiSetHidden(s->about, MIMI_TRUE);
+  }
+#endif
 }

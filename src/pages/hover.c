@@ -10,198 +10,196 @@
      Turn "Clicks pass through" off and the hint takes the click instead. */
 
 #include <stdio.h>
-#include <stdlib.h>
 
 #include "pages.h"
-#include "ui.h"
 
-static uint32_t box_text;
+static const char* const machine_names[] = {"Windows 98", "Windows XP",
+                                            "Windows 2000"};
 
-static void box_hover(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)user;
-    (void)node;
-    if (event->kind == MITSUAMI_EVENT_KIND_HOVER)
-        ui_set_text(box_text, MITSUAMI_TEXT_PROP_TEXT, event->flag ? "Hovered" : "Not hovered");
+typedef struct Page Page;
+
+/* A row of the list, while the list shows it. */
+typedef struct {
+  Page* page;
+  size_t index;
+  MimiNode start;
+} Row;
+
+struct Page {
+  MimiNode box_text;
+  Row rows[UI_LEN(machine_names)];
+  MimiNode started;
+  /* The name renamed in place. */
+  char name[128];
+  MimiNode name_row, name_shown;
+  MimiBool32 editing;
+  MimiNode hint_box;
+};
+
+static void box_hovered(void* user, MimiNode node,
+                        const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataHoverChanged* hover = mimiEventAsHoverChanged(event);
+  if (hover)
+    mimiSetText(p->box_text, hover->hovered ? "Hovered" : "Not hovered");
 }
 
-static uint32_t a_box(void)
-{
-    uint32_t section = ui_section("A box and a button inside");
-    uint32_t box = ui_row(SP_MD);
-    ui_padding(box, SP_MD);
-    ui_set_bool(box, MITSUAMI_BOOL_PROP_HOVER, true);
-    ui_on(box, box_hover, NULL);
-    box_text = ui_text("Not hovered");
-    ui_add(box, box_text, ui_button("Inside", NULL, NULL), 0);
-    ui_add(section, box, 0);
-    return section;
+static void a_box(Page* p, MimiNode page) {
+  MimiNode section = ui_section(page, "A box and a button inside");
+  MimiNode box = mimiRow(section, ui_on(box_hovered, p), .gap = UI_SP(MD),
+                         .padding = mimiEdgesAll(UI_SP(MD)),
+                         .alignItems = MIMI_ALIGN_CENTER);
+  mimiSetReportsHover(box, MIMI_TRUE);
+  p->box_text = mimiText(box, "Not hovered");
+  mimiButton(box, "Inside");
 }
 
-static const char *const machine_names[] = {"Windows 98", "Windows XP", "Windows 2000"};
-
-static struct {
-    /* Each row's Start button, while the list shows the row. */
-    uint32_t start[3];
-    uint32_t started;
-} rows;
-
-static void start(size_t index)
-{
-    char text[64];
-    snprintf(text, sizeof text, "Started %s", machine_names[index]);
-    ui_set_text(rows.started, MITSUAMI_TEXT_PROP_TEXT, text);
+static void row_event(void* user, MimiNode node,
+                      const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Row* row = user;
+  const MimiEventDataHoverChanged* hover = mimiEventAsHoverChanged(event);
+  if (hover) {
+    /* The list may have let the row go. */
+    if (ui_alive(row->start)) mimiSetHidden(row->start, !hover->hovered);
+  } else if (mimiEventAsMenuItemChosen(event) || mimiEventAsClicked(event)) {
+    mimiSetTextf(row->page->started, MIMI_TEXT_PROPERTY_TEXT, "Started %s",
+                 machine_names[row->index]);
+  }
 }
 
-static void row_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    size_t index = (uintptr_t)user;
-    if (event->kind == MITSUAMI_EVENT_KIND_HOVER)
-        /* Not checked: the list may have let the row go. */
-        mitsuami_set_hidden(rows.start[index], !event->flag);
-    else if (event->kind == MITSUAMI_EVENT_KIND_CONTEXT_MENU_ITEM || event->kind == MITSUAMI_EVENT_KIND_CLICK)
-        start(index);
+/* Keys 1 to 3, a machine each. */
+static void machine_row(MimiNode list, MimiNode row, MimiRowKey key,
+                        void* userData) {
+  (void)list;
+  Page* p = ui_user(userData);
+  if (key < 1 || key > UI_LEN(machine_names)) return;
+  Row* r = &p->rows[key - 1];
+  MimiEdges padding = {UI_PT(0), UI_SP(SM), UI_PT(0), UI_SP(SM)};
+  MimiNode content =
+      mimiRow(row, ui_on(row_event, r), .gap = UI_SP(MD), .padding = padding,
+              .height = UI_PT(32), .alignItems = MIMI_ALIGN_CENTER);
+  mimiSetReportsHover(content, MIMI_TRUE);
+  MimiMenuItem menu[] = {MIMI_MENU_ITEM(1, "Start")};
+  ui_check(
+      mimiSetMenu(content, MIMI_MENU_TARGET_CONTEXT_MENU, UI_LEN(menu), menu),
+      "context menu");
+  mimiText(content, machine_names[r->index], .grow = 1);
+  r->start =
+      mimiButton(content, "Start", ui_on(row_event, r), .hidden = MIMI_TRUE);
 }
 
-static uint32_t machine_row(void *user, uint32_t list, const char *key)
-{
-    (void)user;
-    (void)list;
-    size_t index = strtoul(key, NULL, 10) - 1;
-    if (index >= UI_LEN(machine_names))
-        return 0;
-    uint32_t row = ui_row(SP_MD);
-    MitsuamiLength x = mitsuami_spacing(SP_SM), none = mitsuami_px(0);
-    ui_check(mitsuami_set_padding(row, none, x, none, x), "padding");
-    ui_check(mitsuami_set_size(row, mitsuami_auto(), mitsuami_px(32)), "size");
-    ui_set_bool(row, MITSUAMI_BOOL_PROP_HOVER, true);
-    MitsuamiMenuEntry menu[] = {ui_item(1, "Start")};
-    ui_check(mitsuami_set_context_menu(row, menu, 1), "context menu");
-    ui_on(row, row_event, (void *)(uintptr_t)index);
-    uint32_t name = ui_text(machine_names[index]);
-    ui_check(mitsuami_set_grow(name, 1), "grow");
-    rows.start[index] = ui_button("Start", row_event, (void *)(uintptr_t)index);
-    ui_check(mitsuami_set_hidden(rows.start[index], true), "hidden");
-    ui_add(row, name, rows.start[index], 0);
-    return row;
+static void machine_rows(Page* p, MimiNode page) {
+  static const MimiRowKey keys[] = {1, 2, 3};
+  MimiNode section = ui_section(page, "Rows");
+  for (size_t i = 0; i < UI_LEN(p->rows); i++) {
+    p->rows[i].page = p;
+    p->rows[i].index = i;
+  }
+  MimiNode list = mimiList(section, ui_on(NULL, p), .pfnBuildRow = machine_row,
+                           .width = UI_PT(320), .height = UI_PT(120));
+  ui_check(mimiSetRows(list, UI_LEN(keys), keys), "rows");
+  p->started = mimiText(section, "Nothing started");
 }
 
-static const UiList row_spec = {machine_row, NULL, NULL, NULL};
-
-static uint32_t machine_rows(void)
-{
-    static const char *const keys[] = {"1", "2", "3"};
-    uint32_t section = ui_section("Rows");
-    uint32_t list = ui_list(&row_spec);
-    ui_check(mitsuami_set_size(list, mitsuami_px(320), mitsuami_px(120)), "size");
-    ui_list_set_keys(list, keys, 3);
-    rows.started = ui_text("Nothing started");
-    ui_add(section, list, rows.started, 0);
-    return section;
-}
-
-static struct {
-    char name[128];
-    uint32_t row, shown;
-    bool editing;
-} naming;
-
-static void rename_event(void *user, uint32_t node, const MitsuamiEvent *event);
+static void name_event(void* user, MimiNode node,
+                       const MimiEventDataBaseHeader* event);
 
 /* The name as a label, or as a field while it's renamed: in the row's
    first place either way. */
-static void show_name(void)
-{
-    if (naming.shown)
-        ui_check(mitsuami_destroy(naming.shown), "destroy");
-    if (naming.editing) {
-        naming.shown = ui_create(MITSUAMI_KIND_TEXT_INPUT);
-        ui_set_text(naming.shown, MITSUAMI_TEXT_PROP_A11Y_LABEL, "Name");
-        ui_set_text(naming.shown, MITSUAMI_TEXT_PROP_VALUE, naming.name);
-        ui_on(naming.shown, rename_event, (void *)1);
-    } else {
-        naming.shown = ui_text(naming.name);
-    }
-    ui_check(mitsuami_insert_child(naming.row, naming.shown, 0), "insert");
+static void show_name(Page* p) {
+  if (p->name_shown) ui_check(mimiDestroyNode(p->name_shown), "destroy");
+  if (p->editing) {
+    p->name_shown =
+        mimiTextInput(p->name_row, .userData = ui_on(name_event, p));
+    mimiSetA11yLabel(p->name_shown, "Name");
+    mimiSetValue(p->name_shown, p->name);
+  } else {
+    p->name_shown = mimiText(p->name_row, p->name);
+  }
+  ui_check(mimiInsertChild(p->name_row, p->name_shown, 0), "insert");
 }
 
-static void rename_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    if ((uintptr_t)user == 0 && event->kind == MITSUAMI_EVENT_KIND_DOUBLE_CLICK && !naming.editing) {
-        naming.editing = true;
-        show_name();
-    } else if ((uintptr_t)user == 1 && event->kind == MITSUAMI_EVENT_KIND_CHANGED) {
-        ui_event_text(event, naming.name, sizeof naming.name);
-    } else if ((uintptr_t)user == 1 && event->kind == MITSUAMI_EVENT_KIND_SUBMIT) {
-        naming.editing = false;
-        show_name();
-    }
+static void name_event(void* user, MimiNode node,
+                       const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataTextChanged* changed = mimiEventAsTextChanged(event);
+  if (changed) {
+    snprintf(p->name, sizeof p->name, "%s", changed->text);
+  } else if (mimiEventAsSubmitted(event)) {
+    p->editing = MIMI_FALSE;
+    show_name(p);
+  }
 }
 
-static uint32_t renaming(void)
-{
-    snprintf(naming.name, sizeof naming.name, "Windows 98");
-    naming.editing = false;
-    naming.shown = 0;
-    uint32_t section = ui_section("Double-click to rename");
-    naming.row = ui_row(SP_MD);
-    ui_set_bool(naming.row, MITSUAMI_BOOL_PROP_DOUBLE_CLICK, true);
-    ui_on(naming.row, rename_event, (void *)0);
-    ui_add(naming.row, ui_button("Inside", NULL, NULL), 0);
-    show_name();
-    ui_add(section, naming.row, 0);
-    return section;
+static void row_double_clicked(void* user, MimiNode node,
+                               const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  if (!mimiEventAsDoubleClicked(event) || p->editing) return;
+  p->editing = MIMI_TRUE;
+  show_name(p);
 }
 
-static uint32_t hint_box;
+static void renaming(Page* p, MimiNode page) {
+  snprintf(p->name, sizeof p->name, "Windows 98");
+  MimiNode section = ui_section(page, "Double-click to rename");
+  p->name_row = mimiRow(section, ui_on(row_double_clicked, p), .gap = UI_SP(MD),
+                        .alignItems = MIMI_ALIGN_CENTER);
+  mimiSetDoubleClickable(p->name_row, MIMI_TRUE);
+  mimiButton(p->name_row, "Inside");
+  show_name(p);
+}
 
-static void hint_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    if (event->kind != MITSUAMI_EVENT_KIND_CHANGED)
-        return;
-    if ((uintptr_t)user == 0)
-        ui_check(mitsuami_set_hidden(hint_box, event->text_len > 0), "hidden");
-    else
-        ui_set_bool(hint_box, MITSUAMI_BOOL_PROP_CLICK_THROUGH, event->flag);
+static void message_changed(void* user, MimiNode node,
+                            const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataTextChanged* changed = mimiEventAsTextChanged(event);
+  if (changed) mimiSetHidden(p->hint_box, changed->text[0] != '\0');
+}
+
+static void through_toggled(void* user, MimiNode node,
+                            const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (toggled) mimiSetClickThrough(p->hint_box, toggled->checked);
 }
 
 /* A hint over a text area, as an app lays one where the platform's text
    area shows no placeholder: where its first line starts. */
-static uint32_t hint(void)
-{
-    uint32_t section = ui_section("A hint over a text area");
-    uint32_t holder = ui_column(SP_NONE);
-    ui_check(mitsuami_set_size(holder, mitsuami_px(320), mitsuami_px(100)), "size");
-    uint32_t area = ui_create(MITSUAMI_KIND_TEXT_AREA);
-    ui_set_text(area, MITSUAMI_TEXT_PROP_A11Y_LABEL, "Message");
-    ui_check(mitsuami_set_grow(area, 1), "grow");
-    ui_on(area, hint_event, (void *)0);
-    float insets[4];
-    ui_check(mitsuami_text_area_insets(insets), "insets");
-    hint_box = ui_column(SP_NONE);
-    ui_check(mitsuami_set_position(hint_box, true, mitsuami_px(insets[0]), mitsuami_auto(), mitsuami_auto(),
-                                   mitsuami_px(insets[3])),
-             "position");
-    ui_set_bool(hint_box, MITSUAMI_BOOL_PROP_CLICK_THROUGH, true);
-    uint32_t hint_text = ui_text("Write a message");
-    ui_check(mitsuami_set_color(hint_text, MITSUAMI_COLOR_PROP_TEXT_COLOR, 10, 0, 0, 0, 0), "colour");
-    ui_add(hint_box, hint_text, 0);
-    ui_add(holder, area, hint_box, 0);
-    uint32_t through = ui_labelled(MITSUAMI_KIND_SWITCH, "Clicks pass through");
-    ui_set_bool(through, MITSUAMI_BOOL_PROP_CHECKED, true);
-    ui_on(through, hint_event, (void *)1);
-    uint32_t row = ui_row(SP_MD);
-    ui_add(row, ui_text("Clicks pass through"), through, 0);
-    ui_add(section, holder, row, 0);
-    return section;
+static void hint(Page* p, MimiNode page) {
+  MimiNode section = ui_section(page, "A hint over a text area");
+  MimiNode holder =
+      mimiColumn(section, .width = UI_PT(320), .height = UI_PT(100));
+  MimiNode area =
+      mimiTextArea(holder, .userData = ui_on(message_changed, p), .grow = 1);
+  mimiSetA11yLabel(area, "Message");
+  MimiInsets insets;
+  ui_check(mimiGetTextAreaInsets(ui_instance(page), &insets), "insets");
+  MimiEdges at = {.top = UI_PT(insets.top), .start = UI_PT(insets.start)};
+  p->hint_box =
+      mimiColumn(holder, .position = MIMI_POSITION_ABSOLUTE, .inset = at);
+  mimiSetClickThrough(p->hint_box, MIMI_TRUE);
+  MimiNode hint_text = mimiText(p->hint_box, "Write a message");
+  mimiSetTextColor(hint_text,
+                   mimiColorSemantic(MIMI_SEMANTIC_COLOR_PLACEHOLDER));
+  MimiNode row = ui_row(section, MIMI_SPACING_MD);
+  mimiText(row, "Clicks pass through");
+  MimiNode through =
+      mimiSwitch(row, "Clicks pass through", ui_on(through_toggled, p));
+  mimiSetChecked(through, MIMI_TRUE);
 }
 
-uint32_t page_hover(void)
-{
-    uint32_t page = ui_page();
-    ui_add(page, a_box(), machine_rows(), renaming(), hint(), 0);
-    return page;
+void page_hover(Showcase* app, MimiNode parent) {
+  (void)app;
+  Page* p = ui_new(sizeof *p);
+  MimiNode page = ui_page(parent, p, NULL);
+  a_box(p, page);
+  machine_rows(p, page);
+  renaming(p, page);
+  hint(p, page);
 }

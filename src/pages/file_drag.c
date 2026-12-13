@@ -5,13 +5,16 @@
      and drag one of them to drag them all;
    - "Notes (no file)" has no file, so it doesn't drag;
    - dragging isn't reachable from the keyboard or a screen reader, so
-     Copy Paths puts the selection's paths on the clipboard. */
+     Copy Paths puts the selection's paths on the clipboard.
+   Paths are the platform's: on Unix its bytes, on Windows UTF-8, made
+   through the wide calls (a name with a lone surrogate, which WTF-8
+   keeps, comes out replaced). */
 
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #include <sys/stat.h>
 #else
-#include <direct.h>
+#include <windows.h>
 #endif
 
 #include <stdio.h>
@@ -19,210 +22,214 @@
 #include <string.h>
 
 #include "pages.h"
-#include "ui.h"
+#include "paths.h"
 
+/* A row's key is its item's index. */
 static const struct {
-    const char *name, *kind;
-    bool file, folder;
+  const char *name, *kind;
+  bool file, folder;
 } items[] = {
-    {"Report.txt", "Plain text", true, false},   {"Budget.csv", "CSV document", true, false},
-    {"Draft.md", "Markdown", true, false},       {"Holiday photos", "Folder", true, true},
+    {"Report.txt", "Plain text", true, false},
+    {"Budget.csv", "CSV document", true, false},
+    {"Draft.md", "Markdown", true, false},
+    {"Holiday photos", "Folder", true, true},
     {"Notes (no file)", "Nothing to drag", false, false},
 };
 #define ITEMS UI_LEN(items)
 
-static struct {
-    char folder[1024];
-    char paths[ITEMS][1300];
-    uint32_t list, table, copy, status;
-} drag;
+/* A copy on its way to the clipboard: how many paths it has. */
+typedef struct Copy {
+  struct State* state;
+  unsigned count;
+  struct Copy* next;
+} Copy;
 
-static void make_folder(const char *path)
-{
-#if defined(_WIN32)
-    _mkdir(path);
-#else
-    mkdir(path, 0700);
-#endif
+typedef struct State {
+  char* folder;
+  char* paths[ITEMS];
+  MimiNode page, list, table, copy, status;
+  /* The copies not yet answered, freed with the page. */
+  Copy* copies;
+} State;
+
+static void* must(void* memory) {
+  if (!memory) abort();
+  return memory;
 }
 
-/* The items, their files made if missing. */
-static void make_items(void)
-{
-#if defined(_WIN32)
-    const char *base = getenv("TEMP");
-#elif defined(__APPLE__)
-    const char *base = getenv("TMPDIR");
-#else
-    const char *cache = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
-    char base_buf[900];
-    if (cache && cache[0] == '/')
-        snprintf(base_buf, sizeof base_buf, "%s", cache);
-    else
-        snprintf(base_buf, sizeof base_buf, "%s/.cache", home ? home : "");
-    const char *base = base_buf;
-#endif
-    snprintf(drag.folder, sizeof drag.folder, "%s/mitsuami drag example", base ? base : ".");
-    make_folder(drag.folder);
-    for (size_t i = 0; i < ITEMS; i++) {
-        snprintf(drag.paths[i], sizeof drag.paths[i], "%s/%s", drag.folder, items[i].name);
-        if (!items[i].file)
-            continue;
-        if (items[i].folder) {
-            make_folder(drag.paths[i]);
-            continue;
-        }
-        FILE *file = fopen(drag.paths[i], "r");
-        if (file) {
-            fclose(file);
-            continue;
-        }
-        file = fopen(drag.paths[i], "w");
-        if (file) {
-            fprintf(file, "This is %s, dragged out of mitsuami.\n", items[i].name);
-            fclose(file);
-        }
+/* The items, their files made if missing: the folder first, which makes
+   the one they're in. */
+static void make_items(State* s) {
+  s->folder = paths_example_folder("mitsuami drag example");
+  for (size_t i = 0; i < ITEMS; i++) {
+    s->paths[i] = paths_join(s->folder, items[i].name);
+    if (items[i].folder) paths_make_folders(s->paths[i]);
+  }
+  for (size_t i = 0; i < ITEMS; i++) {
+    if (!items[i].file || items[i].folder || paths_exists(s->paths[i]))
+      continue;
+    FILE* file = paths_open(s->paths[i], "w");
+    if (file) {
+      fprintf(file, "This is %s, dragged out of mitsuami.\n", items[i].name);
+      fclose(file);
     }
+  }
 }
 
-/* Every row's key, and the files of those that have one. */
-static void set_rows(uint32_t list)
-{
-    const char *keys[ITEMS];
-    MitsuamiStr file_keys[ITEMS], paths[ITEMS];
-    size_t files = 0;
-    for (size_t i = 0; i < ITEMS; i++) {
-        keys[i] = items[i].name;
-        if (items[i].file) {
-            file_keys[files] = mitsuami_str(items[i].name);
-            paths[files++] = mitsuami_str(drag.paths[i]);
-        }
+/* Every row, and the files of those that have one. */
+static void set_rows(const State* s, MimiNode node) {
+  MimiRowKey keys[ITEMS], file_keys[ITEMS];
+  const char* paths[ITEMS];
+  uint32_t files = 0;
+  for (size_t i = 0; i < ITEMS; i++) {
+    keys[i] = i;
+    if (items[i].file) {
+      file_keys[files] = i;
+      paths[files++] = s->paths[i];
     }
-    ui_list_set_keys(list, keys, ITEMS);
-    ui_check(mitsuami_list_set_row_files(list, file_keys, paths, files), "row files");
+  }
+  ui_check(mimiSetRows(node, ITEMS, keys), "rows");
+  ui_check(mimiSetRowFiles(node, files, file_keys, paths), "row files");
 }
 
-static uint32_t item_row(void *user, uint32_t list, const char *key)
-{
-    (void)user;
-    (void)list;
-    uint32_t row = ui_row(SP_NONE);
-    MitsuamiLength x = mitsuami_spacing(SP_MD), y = mitsuami_spacing(SP_XS);
-    ui_check(mitsuami_set_padding(row, y, x, y, x), "padding");
-    ui_add(row, ui_text(key), 0);
-    return row;
+static void item_row(MimiNode list, MimiNode row, MimiRowKey key,
+                     void* userData) {
+  (void)list;
+  (void)userData;
+  if (key >= ITEMS) return;
+  MimiNode line =
+      mimiRow(row, .alignItems = MIMI_ALIGN_CENTER,
+              .padding = {UI_SP(XS), UI_SP(MD), UI_SP(XS), UI_SP(MD)});
+  mimiText(line, items[key].name);
 }
 
-static void selection_changed(void *user, uint32_t list)
-{
-    (void)user;
-    ui_set_bool(drag.copy, MITSUAMI_BOOL_PROP_ENABLED, mitsuami_list_selected_count(list) > 0);
+static void list_event(void* user, MimiNode node,
+                       const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  const MimiEventDataRowSelectionChanged* changed =
+      mimiEventAsRowSelectionChanged(event);
+  if (!changed) return;
+  mimiSetEnabled(s->copy, changed->rowCount > 0);
 }
 
-static const UiList list_spec = {item_row, selection_changed, NULL, NULL};
-
-static void copy_paths(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)user;
-    (void)node;
-    if (event->kind != MITSUAMI_EVENT_KIND_CLICK)
-        return;
-    char buf[1024], text[ITEMS * 1300] = "";
-    const char *chosen[ITEMS];
-    size_t n = ui_list_selected(drag.list, buf, sizeof buf, chosen, ITEMS), count = 0;
-    for (size_t i = 0; i < ITEMS; i++) {
-        bool picked = false;
-        for (size_t j = 0; j < n; j++)
-            picked |= strcmp(chosen[j], items[i].name) == 0;
-        if (!picked || !items[i].file)
-            continue;
-        if (count++)
-            strncat(text, "\n", sizeof text - strlen(text) - 1);
-        strncat(text, drag.paths[i], sizeof text - strlen(text) - 1);
+/* A copy's answer, heard once. */
+static void copied(void* user, MimiNode node,
+                   const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Copy* c = user;
+  State* s = c->state;
+  const MimiEventDataRequestFinished* finished =
+      mimiEventAsRequestFinished(event);
+  if (finished && finished->outcome == MIMI_REQUEST_OUTCOME_COMPLETED)
+    mimiSetTextf(s->status, MIMI_TEXT_PROPERTY_TEXT, "Copied %u path(s).",
+                 c->count);
+  else if (finished)
+    mimiSetTextf(s->status, MIMI_TEXT_PROPERTY_TEXT, "Couldn't copy: %s",
+                 finished->message ? finished->message : "");
+  for (Copy** at = &s->copies; *at; at = &(*at)->next)
+    if (*at == c) {
+      *at = c->next;
+      break;
     }
-    bool written = mitsuami_set_clipboard_text(mitsuami_str(text));
-    char status[64];
-    snprintf(status, sizeof status, written ? "Copied %zu path(s)." : "Couldn't copy.", count);
-    ui_set_text(drag.status, MITSUAMI_TEXT_PROP_TEXT, status);
+  free(c);
 }
 
-static uint32_t build_cell(void *user, uint32_t table, const uint8_t *key, size_t len, size_t column)
-{
-    (void)user;
-    (void)table;
-    for (size_t i = 0; i < ITEMS; i++)
-        if (strlen(items[i].name) == len && memcmp(items[i].name, key, len) == 0)
-            return ui_text(column == 0 ? items[i].name : items[i].kind);
-    return 0;
+static void copy_paths(void* user, MimiNode node,
+                       const MimiEventDataBaseHeader* event) {
+  State* s = user;
+  if (!mimiEventAsClicked(event)) return;
+  uint32_t rows = 0;
+  MimiRowKey* chosen = must(mimiGetRowSelectionAlloc(s->list, &rows));
+  bool selected[ITEMS] = {false};
+  for (uint32_t i = 0; i < rows; i++)
+    if (chosen[i] < ITEMS) selected[chosen[i]] = true;
+  free(chosen);
+  /* The paths, a line each. */
+  size_t size = 1;
+  unsigned count = 0;
+  for (size_t i = 0; i < ITEMS; i++)
+    if (selected[i] && items[i].file) size += strlen(s->paths[i]) + 1;
+  char* text = must(malloc(size));
+  char* end = text;
+  for (size_t i = 0; i < ITEMS; i++) {
+    if (!selected[i] || !items[i].file) continue;
+    if (count++) *end++ = '\n';
+    size_t n = strlen(s->paths[i]);
+    memcpy(end, s->paths[i], n);
+    end += n;
+  }
+  *end = '\0';
+  Copy* c = must(calloc(1, sizeof *c));
+  c->state = s;
+  c->count = count;
+  c->next = s->copies;
+  s->copies = c;
+  ui_check(mimiSetClipboardText(ui_instance(node), text,
+                                ui_request(s->page, copied, c), NULL),
+           "clipboard");
+  free(text);
 }
 
-static void release_cell(void *user, uint32_t table, uint32_t node)
-{
-    (void)user;
-    (void)table;
-    (void)node;
+static void build_cell(MimiNode table, MimiNode cell, MimiRowKey key,
+                       uint32_t column, void* userData) {
+  (void)table;
+  (void)userData;
+  if (key < ITEMS)
+    mimiText(cell, column == 0 ? items[key].name : items[key].kind);
 }
 
-static void no_selection(void *user, uint32_t table)
-{
-    (void)user;
-    (void)table;
+/* The paths go with the page. */
+static void gone(void* user, MimiNode node,
+                 const MimiEventDataBaseHeader* event) {
+  (void)node;
+  (void)event;
+  State* s = user;
+  for (size_t i = 0; i < ITEMS; i++) free(s->paths[i]);
+  free(s->folder);
+  while (s->copies) {
+    Copy* next = s->copies->next;
+    free(s->copies);
+    s->copies = next;
+  }
 }
 
-static void no_activation(void *user, uint32_t table, const uint8_t *key, size_t len)
-{
-    (void)user;
-    (void)table;
-    (void)key;
-    (void)len;
-}
+void page_file_drag(Showcase* app, MimiNode parent) {
+  (void)app;
+  State* s = ui_new(sizeof *s);
+  make_items(s);
+  /* The page fills the window, as Rust's column grows. */
+  MimiNode outer = s->page = ui_page(parent, s, gone);
+  mimiSetGrow(outer, 1);
+  MimiNode page = mimiColumn(outer, .gap = UI_SP(MD), .grow = 1);
+  MimiNode where = mimiText(page, "");
+  mimiSetTextf(where, MIMI_TEXT_PROPERTY_TEXT, "In %s", s->folder);
+  mimiSetTextColor(where,
+                   mimiColorSemantic(MIMI_SEMANTIC_COLOR_SECONDARY_LABEL));
 
-static void no_sort(void *user, uint32_t table, size_t column, bool descending)
-{
-    (void)user;
-    (void)table;
-    (void)column;
-    (void)descending;
-}
+  ui_heading(page, "List");
+  s->list = mimiList(page, ui_on(list_event, s), .pfnBuildRow = item_row,
+                     .height = UI_PT(150));
+  mimiSetSelectionMode(s->list, MIMI_SELECTION_MODE_MULTIPLE);
+  mimiSetListStyle(s->list, MIMI_LIST_STYLE_FRAMED);
+  set_rows(s, s->list);
 
-uint32_t page_file_drag(void)
-{
-    make_items();
-    uint32_t page = ui_column(SP_MD);
-    ui_padding(page, SP_XL);
-    char in[1100];
-    snprintf(in, sizeof in, "In %s", drag.folder);
-    uint32_t where = ui_text(in);
-    ui_check(mitsuami_set_color(where, MITSUAMI_COLOR_PROP_TEXT_COLOR, 1, 0, 0, 0, 0), "colour");
+  MimiNode copy_row = ui_row(page, MIMI_SPACING_SM);
+  s->copy = mimiButton(copy_row, "Copy Paths", ui_on(copy_paths, s));
+  mimiSetEnabled(s->copy, MIMI_FALSE);
+  s->status = mimiText(copy_row, "");
+  mimiSetTestId(s->status, "status");
 
-    drag.list = ui_list(&list_spec);
-    ui_set_enum(drag.list, MITSUAMI_ENUM_PROP_SELECTION_MODE, 2);
-    ui_set_enum(drag.list, MITSUAMI_ENUM_PROP_LIST_STYLE, 2);
-    ui_check(mitsuami_set_size(drag.list, mitsuami_auto(), mitsuami_px(150)), "size");
-    set_rows(drag.list);
-
-    uint32_t copy_row = ui_row(SP_SM);
-    drag.copy = ui_button("Copy Paths", copy_paths, NULL);
-    ui_set_bool(drag.copy, MITSUAMI_BOOL_PROP_ENABLED, false);
-    drag.status = ui_text("");
-    ui_set_text(drag.status, MITSUAMI_TEXT_PROP_TEST_ID, "status");
-    ui_add(copy_row, drag.copy, drag.status, 0);
-
-    MitsuamiTableColumn columns[] = {{mitsuami_str("Name"), 0, true, false, false},
-                                     {mitsuami_str("Kind"), 140, false, false, false}};
-    MitsuamiTableCallbacks callbacks;
-    memset(&callbacks, 0, sizeof callbacks);
-    callbacks.build_cell = build_cell;
-    callbacks.release_cell = release_cell;
-    callbacks.selection_changed = no_selection;
-    callbacks.activated = no_activation;
-    callbacks.sorted = no_sort;
-    drag.table = ui_node(mitsuami_create_table(callbacks, columns, 2), "table");
-    ui_set_enum(drag.table, MITSUAMI_ENUM_PROP_SELECTION_MODE, 2);
-    ui_set_enum(drag.table, MITSUAMI_ENUM_PROP_LIST_STYLE, 2);
-    ui_check(mitsuami_set_size(drag.table, mitsuami_auto(), mitsuami_px(170)), "size");
-    set_rows(drag.table);
-
-    ui_add(page, where, ui_heading("List"), drag.list, copy_row, ui_heading("Table"), drag.table, 0);
-    return page;
+  ui_heading(page, "Table");
+  const MimiTableColumn columns[] = {
+      {.type = MIMI_TYPE_TABLE_COLUMN,
+       .title = "Name",
+       .flags = MIMI_TABLE_COLUMN_EXPAND_BIT},
+      {.type = MIMI_TYPE_TABLE_COLUMN, .title = "Kind", .width = 140},
+  };
+  s->table = mimiTable(page, .columnCount = UI_LEN(columns), .columns = columns,
+                       .pfnBuildCell = build_cell, .height = UI_PT(170));
+  mimiSetSelectionMode(s->table, MIMI_SELECTION_MODE_MULTIPLE);
+  mimiSetListStyle(s->table, MIMI_LIST_STYLE_FRAMED);
+  set_rows(s, s->table);
 }

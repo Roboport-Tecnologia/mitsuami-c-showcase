@@ -9,306 +9,373 @@
    - A box with a menu, over its text but not over the button in it, which
      has its own.
    - A text field with none of ours: the platform's Cut, Copy and Paste.
-   The rows' menus follow the machines' state: a row is built again when it
-   changes, as its key carries the state's generation. */
+   A row's key is its machine's id, so a row stays as the machines change:
+   its menu and captions are set again in place. */
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "pages.h"
-#include "ui.h"
 
-#define MAX_MACHINES 32
+#define CHOSEN 3
 
 typedef struct {
-    unsigned id;
-    char name[64];
+  unsigned id;
+  /* The page's, from `text`; fixed in the selection's list. */
+  char* name;
+  /* Its row's nodes, while the row is built: the one its menu is on, and
+     its captions. */
+  MimiNode row, number, running;
 } Machine;
 
-static struct {
-    Machine all[MAX_MACHINES];
-    size_t count;
-    unsigned running; /* 0: none */
-    bool newest, details;
-    unsigned generation;
-    char keys[MAX_MACHINES][24];
-    uint32_t list;
-} machines;
+/* What a box's or a button's menu item says it was. */
+struct State;
+typedef struct {
+  struct State* state;
+  const char* what;
+} Said;
+
+typedef struct State {
+  /* The machines: `count` of them in room for `room`. */
+  Machine* all;
+  uint32_t count, room;
+  unsigned running; /* 0: none */
+  MimiBool32 newest, details;
+  MimiNode list;
+  /* The selection's. */
+  Machine chosen[CHOSEN];
+  uint32_t chosen_count;
+  MimiNode chosen_list;
+  char* title;
+  /* What the menu last built deletes. */
+  unsigned doomed[CHOSEN];
+  uint32_t doomed_count;
+  /* The box's. */
+  Said box_item, button_item;
+  MimiNode said;
+} State;
 
 enum { START_STOP = 1, DUPLICATE, BY_NAME, BY_NEWEST, DETAILS, DELETE };
 
-static Machine *find(unsigned id)
-{
-    for (size_t i = 0; i < machines.count; i++)
-        if (machines.all[i].id == id)
-            return &machines.all[i];
-    return NULL;
+/* Text made as printf makes it, the caller's to free. */
+static char* text(const char* format, ...) {
+  va_list args;
+  va_start(args, format);
+  int n = vsnprintf(NULL, 0, format, args);
+  va_end(args);
+  char* out = malloc((size_t)(n < 0 ? 0 : n) + 1);
+  if (!out || n < 0) abort();
+  va_start(args, format);
+  vsnprintf(out, (size_t)n + 1, format, args);
+  va_end(args);
+  return out;
 }
 
-static int by_name(const void *a, const void *b)
-{
-    return strcmp(((const Machine *)a)->name, ((const Machine *)b)->name);
+static void gone(void* user, MimiNode node,
+                 const MimiEventDataBaseHeader* event) {
+  (void)node;
+  (void)event;
+  State* s = user;
+  for (uint32_t i = 0; i < s->count; i++) free(s->all[i].name);
+  free(s->all);
+  free(s->title);
 }
 
-static int by_newest(const void *a, const void *b)
-{
-    return (int)((const Machine *)b)->id - (int)((const Machine *)a)->id;
+static void add_machine(State* s, unsigned id, char* name) {
+  if (s->count == s->room) {
+    s->room = s->room ? s->room * 2 : 8;
+    Machine* more = realloc(s->all, s->room * sizeof *more);
+    if (!more) abort();
+    s->all = more;
+  }
+  s->all[s->count++] = (Machine){.id = id, .name = name};
 }
 
-static void show_machines(void)
-{
-    qsort(machines.all, machines.count, sizeof(Machine), machines.newest ? by_newest : by_name);
-    machines.generation++;
-    const char *keys[MAX_MACHINES];
-    for (size_t i = 0; i < machines.count; i++) {
-        snprintf(machines.keys[i], sizeof machines.keys[i], "%u:%u", machines.all[i].id, machines.generation);
-        keys[i] = machines.keys[i];
-    }
-    ui_list_set_keys(machines.list, keys, machines.count);
+static Machine* find(State* s, unsigned id) {
+  for (uint32_t i = 0; i < s->count; i++)
+    if (s->all[i].id == id) return &s->all[i];
+  return NULL;
 }
 
-static void machine_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    if (event->kind != MITSUAMI_EVENT_KIND_CONTEXT_MENU_ITEM)
-        return;
-    unsigned id = (unsigned)(uintptr_t)user;
-    Machine *machine = find(id);
-    if (!machine)
-        return;
-    switch (event->index) {
+static int by_newest(const void* a, const void* b) {
+  unsigned x = ((const Machine*)a)->id, y = ((const Machine*)b)->id;
+  return (x < y) - (x > y);
+}
+
+/* Same names in the order they were made, as Rust's stable sort leaves
+   them: ids grow as machines are made. */
+static int by_name(const void* a, const void* b) {
+  int d = strcmp(((const Machine*)a)->name, ((const Machine*)b)->name);
+  return d ? d : -by_newest(a, b);
+}
+
+/* A row's menu, as its machine is now. */
+static void set_menu(State* s, const Machine* machine) {
+  MimiBool32 running = s->running == machine->id;
+  const MimiMenuItem menu[] = {
+      MIMI_MENU_ITEM(START_STOP, running ? "Stop" : "Start"),
+      MIMI_MENU_ITEM(DUPLICATE, "Duplicate"),
+      MIMI_MENU_SEPARATOR,
+      MIMI_MENU_SUBMENU("Sort By"),
+      MIMI_MENU_ITEM(BY_NAME, "Name",
+                     .check = s->newest ? MIMI_MENU_CHECK_RADIO_OFF
+                                        : MIMI_MENU_CHECK_RADIO_ON),
+      MIMI_MENU_ITEM(BY_NEWEST, "Newest",
+                     .check = s->newest ? MIMI_MENU_CHECK_RADIO_ON
+                                        : MIMI_MENU_CHECK_RADIO_OFF),
+      MIMI_MENU_SUBMENU_END,
+      MIMI_MENU_ITEM(DETAILS, "Show Details",
+                     .check = s->details ? MIMI_MENU_CHECK_CHECKBOX_ON
+                                         : MIMI_MENU_CHECK_CHECKBOX_OFF),
+      MIMI_MENU_SEPARATOR,
+      MIMI_MENU_ITEM(DELETE, "Delete", .disabled = running),
+  };
+  ui_check(mimiSetMenu(machine->row, MIMI_MENU_TARGET_CONTEXT_MENU,
+                       UI_LEN(menu), menu),
+           "menu");
+}
+
+static void set_shown(MimiNode node, MimiBool32 shown) {
+  mimiSetHidden(node, !shown);
+}
+
+/* Sorted as the menus say; each row there now set as its machine is. */
+static void show_machines(State* s) {
+  qsort(s->all, s->count, sizeof(Machine), s->newest ? by_newest : by_name);
+  MimiRowKey* keys = malloc((s->count ? s->count : 1) * sizeof *keys);
+  if (!keys) abort();
+  for (uint32_t i = 0; i < s->count; i++) keys[i] = s->all[i].id;
+  ui_check(mimiSetRows(s->list, s->count, keys), "rows");
+  free(keys);
+  for (uint32_t i = 0; i < s->count; i++) {
+    const Machine* machine = &s->all[i];
+    if (!machine->row) continue;
+    set_menu(s, machine);
+    set_shown(machine->number, s->details);
+    set_shown(machine->running, s->running == machine->id);
+  }
+}
+
+static void duplicate(State* s, const Machine* machine) {
+  unsigned next = 0;
+  for (uint32_t i = 0; i < s->count; i++)
+    next = s->all[i].id > next ? s->all[i].id : next;
+  add_machine(s, next + 1, text("%s copy", machine->name));
+}
+
+static void machine_event(void* user, MimiNode node,
+                          const MimiEventDataBaseHeader* event) {
+  State* s = user;
+  Machine* machine = NULL;
+  for (uint32_t i = 0; i < s->count; i++)
+    if (s->all[i].row == node) machine = &s->all[i];
+  if (!machine) return;
+  if (mimiEventAsNodeDestroyed(event)) {
+    machine->row = machine->number = machine->running = MIMI_NULL_HANDLE;
+    return;
+  }
+  const MimiEventDataMenuItemChosen* item = mimiEventAsMenuItemChosen(event);
+  if (!item) return;
+  switch (item->itemId) {
     case START_STOP:
-        machines.running = machines.running == id ? 0 : id;
-        break;
+      s->running = s->running == machine->id ? 0 : machine->id;
+      break;
     case DUPLICATE:
-        if (machines.count < MAX_MACHINES) {
-            unsigned next = 0;
-            for (size_t i = 0; i < machines.count; i++)
-                next = machines.all[i].id > next ? machines.all[i].id : next;
-            Machine copy;
-            copy.id = next + 1;
-            snprintf(copy.name, sizeof copy.name, "%.58s copy", machine->name);
-            machines.all[machines.count++] = copy;
-        }
-        break;
+      duplicate(s, machine);
+      break;
     case BY_NAME:
     case BY_NEWEST:
-        machines.newest = event->index == BY_NEWEST;
-        break;
+      s->newest = item->itemId == BY_NEWEST;
+      break;
     case DETAILS:
-        machines.details = !machines.details;
-        break;
+      s->details = !s->details;
+      break;
     case DELETE:
-        *machine = machines.all[--machines.count];
-        break;
-    }
-    show_machines();
+      free(machine->name);
+      *machine = s->all[--s->count];
+      break;
+  }
+  show_machines(s);
 }
 
-static uint32_t caption_if(bool shown, const char *text)
-{
-    uint32_t id = ui_caption(text);
-    ui_check(mitsuami_set_hidden(id, !shown), "hidden");
-    return id;
+static MimiNode caption_if(MimiNode parent, MimiBool32 shown,
+                           const char* text) {
+  MimiNode node = mimiText(parent, text, .hidden = !shown);
+  mimiSetTextStyle(node, MIMI_TEXT_STYLE_CAPTION);
+  return node;
 }
 
-static uint32_t machine_row(void *user, uint32_t list, const char *key)
-{
-    (void)user;
-    (void)list;
-    unsigned id = (unsigned)strtoul(key, NULL, 10);
-    Machine *machine = find(id);
-    if (!machine)
-        return 0;
-    bool running = machines.running == id;
-    uint32_t row = ui_row(SP_NONE);
-    ui_check(mitsuami_set_gap(row, mitsuami_px(8)), "gap");
-    MitsuamiLength x = mitsuami_px(8), none = mitsuami_px(0);
-    ui_check(mitsuami_set_padding(row, none, x, none, x), "padding");
-    ui_check(mitsuami_set_size(row, mitsuami_auto(), mitsuami_px(28)), "size");
-    uint32_t name = ui_text(machine->name);
-    ui_check(mitsuami_set_grow(name, 1), "grow");
-    char number[16];
-    snprintf(number, sizeof number, "#%u", id);
-    ui_add(row, name, caption_if(machines.details, number), caption_if(running, "Running"), 0);
-    MitsuamiMenuEntry menu[] = {
-        ui_item(START_STOP, running ? "Stop" : "Start"),
-        ui_item(DUPLICATE, "Duplicate"),
-        ui_separator(),
-        ui_submenu("Sort By"),
-        ui_item_with(BY_NAME, "Name", true, machines.newest ? 3 : 4),
-        ui_item_with(BY_NEWEST, "Newest", true, machines.newest ? 4 : 3),
-        ui_submenu_end(),
-        ui_item_with(DETAILS, "Show Details", true, machines.details ? 2 : 1),
-        ui_separator(),
-        ui_item_with(DELETE, "Delete", !running, 0),
-    };
-    ui_check(mitsuami_set_context_menu(row, menu, UI_LEN(menu)), "context menu");
-    ui_on(row, machine_event, (void *)(uintptr_t)id);
-    return row;
+/* A row of a list: its own container in the list's, with room around its
+   text. */
+static MimiNode row_in(MimiNode row, void* on) {
+  MimiEdges padding = {UI_PT(0), UI_PT(8), UI_PT(0), UI_PT(8)};
+  return mimiRow(row, on, .gap = UI_PT(8), .padding = padding,
+                 .height = UI_PT(28), .alignItems = MIMI_ALIGN_CENTER);
 }
 
-static const UiList machine_spec = {machine_row, NULL, NULL, NULL};
-
-static uint32_t machine_list(void)
-{
-    static const char *const names[] = {"Windows 98", "Windows 2000", "Windows XP"};
-    machines.count = 0;
-    for (unsigned i = 0; i < 3; i++) {
-        machines.all[i].id = i + 1;
-        snprintf(machines.all[i].name, sizeof machines.all[i].name, "%s", names[i]);
-        machines.count++;
-    }
-    machines.running = 0;
-    machines.newest = machines.details = false;
-    uint32_t section = ui_column(SP_SM);
-    machines.list = ui_list(&machine_spec);
-    ui_check(mitsuami_set_size(machines.list, mitsuami_auto(), mitsuami_px(160)), "size");
-    show_machines();
-    ui_add(section, ui_heading("Machines"), machines.list, 0);
-    return section;
+static void machine_row(MimiNode list, MimiNode parent, MimiRowKey key,
+                        void* userData) {
+  (void)list;
+  State* s = ui_user(userData);
+  unsigned id = (unsigned)key;
+  Machine* machine = find(s, id);
+  if (!machine) return;
+  MimiNode row = row_in(parent, ui_on(machine_event, s));
+  machine->row = row;
+  mimiText(row, machine->name, .grow = 1);
+  char number[16];
+  snprintf(number, sizeof number, "#%u", id);
+  machine->number = caption_if(row, s->details, number);
+  machine->running = caption_if(row, s->running == id, "Running");
+  set_menu(s, machine);
 }
 
-static struct {
-    Machine all[3];
-    size_t count;
-    uint32_t list;
-    char title[96];
-    /* What the menu last built deletes: its keys. */
-    char doomed_buf[256];
-    const char *doomed[3];
-    size_t doomed_count;
-} chosen;
-
-static const char *key_of(unsigned id)
-{
-    static char keys[4][8];
-    snprintf(keys[id], sizeof keys[id], "%u", id);
-    return keys[id];
+static void machine_list(State* s, MimiNode page) {
+  static const char* const names[] = {"Windows 98", "Windows 2000",
+                                      "Windows XP"};
+  for (unsigned i = 0; i < UI_LEN(names); i++)
+    add_machine(s, i + 1, text("%s", names[i]));
+  MimiNode section = ui_column(page, MIMI_SPACING_SM);
+  ui_heading(section, "Machines");
+  s->list = mimiList(section, .userData = ui_on(NULL, s),
+                     .pfnBuildRow = machine_row, .height = UI_PT(160));
+  /* Nothing is bound to its selection, so it has none, as in Rust. */
+  mimiSetSelectionMode(s->list, MIMI_SELECTION_MODE_NONE);
+  show_machines(s);
 }
 
-static void show_chosen(void)
-{
-    const char *keys[3];
-    for (size_t i = 0; i < chosen.count; i++)
-        keys[i] = key_of(chosen.all[i].id);
-    ui_list_set_keys(chosen.list, keys, chosen.count);
+static void show_chosen(State* s) {
+  MimiRowKey keys[CHOSEN];
+  for (uint32_t i = 0; i < s->chosen_count; i++) keys[i] = s->chosen[i].id;
+  mimiSetRows(s->chosen_list, s->chosen_count, keys);
 }
 
-/* Read as the menu opens: the selection if the row is in it, else the row. */
-static void build_menu(void *user, uint32_t row)
-{
-    unsigned id = (unsigned)(uintptr_t)user;
-    chosen.doomed_count =
-        ui_list_selected(chosen.list, chosen.doomed_buf, sizeof chosen.doomed_buf, chosen.doomed, 3);
-    bool in_selection = false;
-    for (size_t i = 0; i < chosen.doomed_count; i++)
-        in_selection |= strtoul(chosen.doomed[i], NULL, 10) == id;
-    if (!in_selection) {
-        snprintf(chosen.doomed_buf, sizeof chosen.doomed_buf, "%u", id);
-        chosen.doomed[0] = chosen.doomed_buf;
-        chosen.doomed_count = 1;
-    }
-    const char *name = "";
-    for (size_t i = 0; i < chosen.count; i++)
-        if (chosen.all[i].id == id)
-            name = chosen.all[i].name;
-    if (chosen.doomed_count == 1)
-        snprintf(chosen.title, sizeof chosen.title, "Delete %s", name);
-    else
-        snprintf(chosen.title, sizeof chosen.title, "Delete %zu Machines", chosen.doomed_count);
-    MitsuamiMenuEntry menu[] = {ui_item(1, chosen.title)};
-    ui_check(mitsuami_set_context_menu(row, menu, 1), "context menu");
+static Machine* chosen_at(State* s, MimiNode row) {
+  for (uint32_t i = 0; i < s->chosen_count; i++)
+    if (s->chosen[i].row == row) return &s->chosen[i];
+  return NULL;
 }
 
-static void delete_chosen(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)user;
-    (void)node;
-    if (event->kind != MITSUAMI_EVENT_KIND_CONTEXT_MENU_ITEM)
-        return;
-    size_t kept = 0;
-    for (size_t i = 0; i < chosen.count; i++) {
-        bool doomed = false;
-        for (size_t j = 0; j < chosen.doomed_count; j++)
-            doomed |= strtoul(chosen.doomed[j], NULL, 10) == chosen.all[i].id;
-        if (!doomed)
-            chosen.all[kept++] = chosen.all[i];
-    }
-    chosen.count = kept;
-    show_chosen();
+static MimiBool32 is_chosen(State* s, unsigned id) {
+  for (uint32_t i = 0; i < s->chosen_count; i++)
+    if (s->chosen[i].id == id) return MIMI_TRUE;
+  return MIMI_FALSE;
 }
 
-static uint32_t chosen_row(void *user, uint32_t list, const char *key)
-{
-    (void)user;
-    (void)list;
-    unsigned id = (unsigned)strtoul(key, NULL, 10);
-    uint32_t row = ui_row(SP_NONE);
-    MitsuamiLength x = mitsuami_px(8), none = mitsuami_px(0);
-    ui_check(mitsuami_set_padding(row, none, x, none, x), "padding");
-    ui_check(mitsuami_set_size(row, mitsuami_auto(), mitsuami_px(28)), "size");
-    for (size_t i = 0; i < chosen.count; i++)
-        if (chosen.all[i].id == id)
-            ui_add(row, ui_text(chosen.all[i].name), 0);
-    ui_check(mitsuami_set_context_menu_on_open(row, build_menu, (void *)(uintptr_t)id), "menu on open");
-    ui_on(row, delete_chosen, NULL);
-    return row;
+/* Built as the menu opens: the selection if the row is in it, else the
+   row. */
+static void build_menu(State* s, MimiNode row, const Machine* machine) {
+  MimiBool32 in_selection = MIMI_FALSE;
+  s->doomed_count = 0;
+  uint32_t count = 0;
+  MimiRowKey* selected = mimiGetRowSelectionAlloc(s->chosen_list, &count);
+  if (!selected) abort();
+  for (uint32_t i = 0; i < count && s->doomed_count < CHOSEN; i++) {
+    unsigned id = (unsigned)selected[i];
+    /* Only the machines still there. */
+    if (!is_chosen(s, id)) continue;
+    s->doomed[s->doomed_count++] = id;
+    in_selection |= id == machine->id;
+  }
+  free(selected);
+  if (!in_selection) {
+    s->doomed[0] = machine->id;
+    s->doomed_count = 1;
+  }
+  free(s->title);
+  s->title = s->doomed_count == 1
+                 ? text("Delete %s", machine->name)
+                 : text("Delete %u Machines", (unsigned)s->doomed_count);
+  const MimiMenuItem menu[] = {MIMI_MENU_ITEM(1, s->title)};
+  mimiSetMenu(row, MIMI_MENU_TARGET_CONTEXT_MENU, UI_LEN(menu), menu);
 }
 
-static const UiList chosen_spec = {chosen_row, NULL, NULL, NULL};
-
-static uint32_t selection(void)
-{
-    static const char *const names[] = {"Windows 98", "Windows XP", "Windows 7"};
-    chosen.count = 3;
-    for (unsigned i = 0; i < 3; i++) {
-        chosen.all[i].id = i + 1;
-        snprintf(chosen.all[i].name, sizeof chosen.all[i].name, "%s", names[i]);
-    }
-    uint32_t section = ui_column(SP_SM);
-    chosen.list = ui_list(&chosen_spec);
-    ui_set_enum(chosen.list, MITSUAMI_ENUM_PROP_SELECTION_MODE, 2);
-    ui_check(mitsuami_set_size(chosen.list, mitsuami_auto(), mitsuami_px(120)), "size");
-    show_chosen();
-    ui_add(section, ui_heading("The selection"), chosen.list, 0);
-    return section;
+static void delete_chosen(State* s) {
+  uint32_t kept = 0;
+  for (uint32_t i = 0; i < s->chosen_count; i++) {
+    MimiBool32 doomed = MIMI_FALSE;
+    for (uint32_t j = 0; j < s->doomed_count; j++)
+      doomed |= s->doomed[j] == s->chosen[i].id;
+    if (!doomed) s->chosen[kept++] = s->chosen[i];
+  }
+  s->chosen_count = kept;
+  show_chosen(s);
 }
 
-static uint32_t said;
-
-static void box_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    if (event->kind == MITSUAMI_EVENT_KIND_CONTEXT_MENU_ITEM)
-        ui_set_text(said, MITSUAMI_TEXT_PROP_TEXT, user);
+static void chosen_row_event(void* user, MimiNode node,
+                             const MimiEventDataBaseHeader* event) {
+  State* s = user;
+  MimiBool32 opening = mimiEventAsMenuOpening(event) != NULL;
+  if (!opening && !mimiEventAsMenuItemChosen(event)) return;
+  Machine* machine = chosen_at(s, node);
+  if (!machine) return;
+  if (opening)
+    build_menu(s, node, machine);
+  else
+    delete_chosen(s);
 }
 
-static uint32_t boxes(void)
-{
-    uint32_t section = ui_column(SP_SM);
-    uint32_t box = ui_row(SP_MD);
-    ui_padding(box, SP_MD);
-    MitsuamiMenuEntry box_menu[] = {ui_item(1, "The Box's Item")};
-    ui_check(mitsuami_set_context_menu(box, box_menu, 1), "context menu");
-    ui_on(box, box_event, (void *)"The box's item");
-    said = ui_text("Nothing chosen yet");
-    ui_check(mitsuami_set_grow(said, 1), "grow");
-    uint32_t button = ui_button("Button", NULL, NULL);
-    MitsuamiMenuEntry button_menu[] = {ui_item(1, "The Button's Item")};
-    ui_check(mitsuami_set_context_menu(button, button_menu, 1), "context menu");
-    ui_on(button, box_event, (void *)"The button's item");
-    ui_add(box, said, button, 0);
-    uint32_t field = ui_create(MITSUAMI_KIND_TEXT_INPUT);
-    ui_set_text(field, MITSUAMI_TEXT_PROP_PLACEHOLDER, "The platform's own menu");
-    ui_add(section, ui_heading("A box and a button"), box, field, 0);
-    return section;
+static void chosen_row(MimiNode list, MimiNode parent, MimiRowKey key,
+                       void* userData) {
+  (void)list;
+  State* s = ui_user(userData);
+  for (uint32_t i = 0; i < s->chosen_count; i++) {
+    if (s->chosen[i].id != key) continue;
+    MimiNode row = row_in(parent, ui_on(chosen_row_event, s));
+    s->chosen[i].row = row;
+    mimiText(row, s->chosen[i].name);
+    mimiSetBuildsContextMenu(row, MIMI_TRUE);
+  }
 }
 
-uint32_t page_context_menu(void)
-{
-    uint32_t page = ui_page();
-    ui_add(page, machine_list(), selection(), boxes(), 0);
-    return page;
+static void selection(State* s, MimiNode page) {
+  static const char* const names[] = {"Windows 98", "Windows XP", "Windows 7"};
+  for (unsigned i = 0; i < CHOSEN; i++)
+    s->chosen[i] = (Machine){.id = i + 1, .name = (char*)names[i]};
+  s->chosen_count = CHOSEN;
+  MimiNode section = ui_column(page, MIMI_SPACING_SM);
+  ui_heading(section, "The selection");
+  s->chosen_list = mimiList(section, ui_on(NULL, s), .pfnBuildRow = chosen_row,
+                            .height = UI_PT(120));
+  mimiSetSelectionMode(s->chosen_list, MIMI_SELECTION_MODE_MULTIPLE);
+  show_chosen(s);
+}
+
+static void box_event(void* user, MimiNode node,
+                      const MimiEventDataBaseHeader* event) {
+  (void)node;
+  const Said* said = user;
+  if (mimiEventAsMenuItemChosen(event))
+    mimiSetText(said->state->said, said->what);
+}
+
+static void boxes(State* s, MimiNode page) {
+  s->box_item = (Said){s, "The box's item"};
+  s->button_item = (Said){s, "The button's item"};
+  MimiNode section = ui_column(page, MIMI_SPACING_SM);
+  ui_heading(section, "A box and a button");
+  MimiNode box = mimiRow(section, ui_on(box_event, &s->box_item),
+                         .gap = UI_SP(MD), .padding = mimiEdgesAll(UI_SP(MD)),
+                         .alignItems = MIMI_ALIGN_CENTER);
+  const MimiMenuItem box_menu[] = {MIMI_MENU_ITEM(1, "The Box's Item")};
+  mimiSetMenu(box, MIMI_MENU_TARGET_CONTEXT_MENU, UI_LEN(box_menu), box_menu);
+  s->said = mimiText(box, "Nothing chosen yet", .grow = 1);
+  MimiNode button =
+      mimiButton(box, "Button", ui_on(box_event, &s->button_item));
+  const MimiMenuItem button_menu[] = {MIMI_MENU_ITEM(1, "The Button's Item")};
+  mimiSetMenu(button, MIMI_MENU_TARGET_CONTEXT_MENU, UI_LEN(button_menu),
+              button_menu);
+  MimiNode field = mimiTextInput(section);
+  mimiSetPlaceholder(field, "The platform's own menu");
+}
+
+void page_context_menu(Showcase* app, MimiNode parent) {
+  (void)app;
+  State* s = ui_new(sizeof *s);
+  MimiNode page = ui_page(parent, s, gone);
+  machine_list(s, page);
+  selection(s, page);
+  boxes(s, page);
 }

@@ -1,0 +1,4 @@
+# Generated data, laid out by its generator.
+src/assets.c
+src/locales.c
+src/pages/gpu_scene.h

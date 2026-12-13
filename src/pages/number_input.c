@@ -2,123 +2,235 @@
    - spin boxes (small and large ranges, a step, disabled);
    - a playground: set the range and step, whether it's enabled and
      whether it wraps round.
-   - a raw platform setting: a vertical spin button on GTK. */
+   - a raw platform setting, through the platform's native tweak: a vertical
+     spin button on GTK, a rounded bezel on AppKit's field, Qt Quick's
+     wheelEnabled, WinUI's compact spin buttons (untested: only compiled). */
 
-#include <stdio.h>
+#if defined(__APPLE__)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
+
+#include <mitsuami/mitsuami_rop_qt_native.h>
+#include <mitsuami/mitsuami_rop_winui_native.h>
 
 #include "pages.h"
-#include "ui.h"
 
-static uint32_t spin(const char *label, double min, double max, double step, double value)
-{
-    uint32_t id = ui_labelled(MITSUAMI_KIND_NUMBER_INPUT, label);
-    ui_check(mitsuami_set_range(id, min, max, step), "range");
-    ui_set_number(id, MITSUAMI_NUMBER_PROP_NUMBER, value);
-    return id;
+static MimiNode spin(MimiNode parent, const char* label, double min, double max,
+                     double step, double value, void* on) {
+  MimiNode spin = mimiNumberInput(parent, on);
+  mimiSetLabel(spin, label);
+  ui_check(mimiSetNumberRange(spin, min, max, step), "range");
+  mimiSetValueNumber(spin, value);
+  return spin;
 }
 
-static uint32_t gallery(void)
-{
-    uint32_t section = ui_section("Spin boxes");
-    uint32_t grid = ui_grid(2, SP_MD, SP_SM);
-    uint32_t disabled = spin("Disabled", 0, 100, 0, 7);
-    ui_set_bool(disabled, MITSUAMI_BOOL_PROP_ENABLED, false);
-    /* GTK sizes a spin box for its range's widest number. */
-    ui_add(grid, ui_text("Copies (1 to 99)"), spin("Copies", 1, 99, 0, 2), ui_text("Memory, MB (16 to 4096, by 16)"),
-           spin("Memory", 16, 4096, 16, 512), ui_text("Disabled"), disabled, 0);
-    ui_add(section, grid, 0);
-    return section;
+static void gallery(MimiNode page) {
+  MimiNode section = ui_section(page, "Spin boxes");
+  MimiNode grid = ui_grid(section, 2, MIMI_SPACING_MD, MIMI_SPACING_SM);
+  /* GTK sizes a spin box for its range's widest number. */
+  mimiText(grid, "Copies (1 to 99)");
+  spin(grid, "Copies", 1, 99, 0, 2, NULL);
+  mimiText(grid, "Memory, MB (16 to 4096, by 16)");
+  spin(grid, "Memory", 16, 4096, 16, 512, NULL);
+  mimiText(grid, "Disabled");
+  mimiSetEnabled(spin(grid, "Disabled", 0, 100, 0, 7, NULL), MIMI_FALSE);
 }
 
-static struct {
-    uint32_t value, text;
-    double max, step, now;
-} play;
+typedef struct {
+  MimiNode value, text;
+  double max, step, now;
+  /* The platform option's. */
+  MimiNode tweaked_text;
+  PFN_mimiSetQtBoolPropertyROP qt;
+  /* Its WinUI setter. */
+  PFN_mimiSetWinUiPropertyROP winui;
+} Page;
 
-enum { MAX, STEP, ENABLED, WRAPS, VALUE };
-
-static void show_value(void)
-{
-    char text[64];
-    snprintf(text, sizeof text, "The app has %.0f", play.now);
-    ui_set_text(play.text, MITSUAMI_TEXT_PROP_TEXT, text);
+static void show_value(Page* p) {
+  mimiSetTextf(p->text, MIMI_TEXT_PROPERTY_TEXT, "The app has %.0f", p->now);
 }
 
-static void play_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    if (event->kind != MITSUAMI_EVENT_KIND_CHANGED)
-        return;
-    switch ((uintptr_t)user) {
-    case MAX:
-    case STEP:
-        *((uintptr_t)user == MAX ? &play.max : &play.step) = event->number;
-        ui_check(mitsuami_set_range(play.value, 0, play.max, play.step), "range");
-        /* The range clamps it: the app follows. */
-        if (play.now > play.max) {
-            play.now = play.max;
-            show_value();
-        }
-        break;
-    case ENABLED:
-        ui_set_bool(play.value, MITSUAMI_BOOL_PROP_ENABLED, event->flag);
-        break;
-    case WRAPS:
-        ui_set_bool(play.value, MITSUAMI_BOOL_PROP_WRAP_AROUND, event->flag);
-        break;
-    case VALUE:
-        play.now = event->number;
-        show_value();
-        break;
-    }
+static void set_range(Page* p) {
+  ui_check(mimiSetNumberRange(p->value, 0, p->max, p->step), "range");
+  /* The range clamps it: the app follows. */
+  if (p->now > p->max) {
+    p->now = p->max;
+    show_value(p);
+  }
 }
 
-static uint32_t on(uint32_t id, uintptr_t which)
-{
-    ui_on(id, play_event, (void *)which);
-    return id;
+static void max_changed(void* user, MimiNode node,
+                        const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataNumberChanged* changed = mimiEventAsNumberChanged(event);
+  if (!changed) return;
+  p->max = changed->value;
+  set_range(p);
 }
 
-static uint32_t a_switch(const char *label, bool checked, uintptr_t which)
-{
-    uint32_t id = ui_labelled(MITSUAMI_KIND_SWITCH, label);
-    ui_set_bool(id, MITSUAMI_BOOL_PROP_CHECKED, checked);
-    return on(id, which);
+static void step_changed(void* user, MimiNode node,
+                         const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataNumberChanged* changed = mimiEventAsNumberChanged(event);
+  if (!changed) return;
+  p->step = changed->value;
+  set_range(p);
 }
 
-static uint32_t playground(void)
-{
-    play.max = 100;
-    play.step = 1;
-    play.now = 10;
-    uint32_t section = ui_section("Try it");
-    uint32_t grid = ui_grid(2, SP_MD, SP_SM);
-    play.value = on(spin("Value", 0, play.max, play.step, play.now), VALUE);
-    ui_add(grid, ui_text("Maximum"), on(spin("Maximum", 1, 100000, 0, play.max), MAX), ui_text("Step"),
-           on(spin("Step", 1, 1000, 0, play.step), STEP), ui_text("Enabled"), a_switch("Enabled", true, ENABLED),
-           ui_text("Wraps round"), a_switch("Wraps round", false, WRAPS), ui_text("Value"), play.value, 0);
-    play.text = ui_text("");
-    show_value();
-    ui_add(section, grid, play.text, 0);
-    return section;
+static void enabled_toggled(void* user, MimiNode node,
+                            const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (toggled) mimiSetEnabled(p->value, toggled->checked);
 }
 
-static uint32_t platform_option(void)
-{
-    uint32_t section = ui_section("A platform option");
-    uint32_t tweaked = spin("Tweaked", 1, 10, 1, 5);
-    /* GTK_ORIENTATION_VERTICAL */
-    bool gtk = ui_gtk_set_int(tweaked, "gtk_orientable_set_orientation", 1);
-    uint32_t row = ui_row(SP_MD);
-    ui_add(row, tweaked, 0);
-    ui_add(section, row, 0);
-    ui_add(section, ui_caption(gtk ? "GTK: a vertical spin button puts its buttons above and below the number." : "This port sets it on GTK only."), 0);
-    return section;
+static void wraps_toggled(void* user, MimiNode node,
+                          const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (toggled) mimiSetWrapAround(p->value, toggled->checked);
 }
 
-uint32_t page_number_input(void)
-{
-    uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), platform_option(), 0);
-    return page;
+static void value_changed(void* user, MimiNode node,
+                          const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataNumberChanged* changed = mimiEventAsNumberChanged(event);
+  if (!changed) return;
+  p->now = changed->value;
+  show_value(p);
+}
+
+static void a_switch(MimiNode grid, const char* label, MimiBool32 checked,
+                     UiHandler handler, Page* p) {
+  mimiText(grid, label);
+  MimiNode control = mimiSwitch(grid, label, ui_on(handler, p));
+  mimiSetChecked(control, checked);
+}
+
+static void playground(Page* p, MimiNode page) {
+  p->max = 100;
+  p->step = 1;
+  p->now = 10;
+  MimiNode section = ui_section(page, "Try it");
+  MimiNode grid = ui_grid(section, 2, MIMI_SPACING_MD, MIMI_SPACING_SM);
+  mimiText(grid, "Maximum");
+  spin(grid, "Maximum", 1, 100000, 0, p->max, ui_on(max_changed, p));
+  mimiText(grid, "Step");
+  spin(grid, "Step", 1, 1000, 0, p->step, ui_on(step_changed, p));
+  a_switch(grid, "Enabled", MIMI_TRUE, enabled_toggled, p);
+  a_switch(grid, "Wraps round", MIMI_FALSE, wraps_toggled, p);
+  mimiText(grid, "Value");
+  p->value =
+      spin(grid, "Value", 0, p->max, p->step, p->now, ui_on(value_changed, p));
+  /* As the switch says: AppKit's stepper wraps unless told. */
+  mimiSetWrapAround(p->value, MIMI_FALSE);
+  p->text = mimiText(section, "");
+  show_value(p);
+}
+
+static void tweaked_changed(void* user, MimiNode node,
+                            const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataNumberChanged* changed = mimiEventAsNumberChanged(event);
+  if (changed)
+    mimiSetTextf(p->tweaked_text, MIMI_TEXT_PROPERTY_TEXT, "%.0f",
+                 changed->value);
+}
+
+#if defined(__APPLE__)
+/* The NumberField's text field, among its subviews (the other is its
+   stepper), takes the rounded bezel. */
+static void rounded(MimiNode node, void* view, void* user) {
+  (void)node;
+  (void)user;
+  void* subviews =
+      ((void* (*)(void*, SEL))objc_msgSend)(view, sel_registerName("subviews"));
+  unsigned long count = ((unsigned long (*)(void*, SEL))objc_msgSend)(
+      subviews, sel_registerName("count"));
+  void* text_field = (void*)objc_getClass("NSTextField");
+  for (unsigned long i = 0; i < count; i++) {
+    void* sub = ((void* (*)(void*, SEL, unsigned long))objc_msgSend)(
+        subviews, sel_registerName("objectAtIndex:"), i);
+    if (!((BOOL (*)(void*, SEL, void*))objc_msgSend)(
+            sub, sel_registerName("isKindOfClass:"), text_field))
+      continue;
+    /* NSTextFieldRoundedBezel */
+    ((void (*)(void*, SEL, unsigned long))objc_msgSend)(
+        sub, sel_registerName("setBezelStyle:"), 1);
+    return;
+  }
+}
+#elif !defined(_WIN32) && !defined(SHOWCASE_KDE)
+/* GTK_ORIENTATION_VERTICAL */
+static const UiGtkInt vertical = {"gtk_orientable_set_orientation", 1};
+#endif
+
+#if defined(SHOWCASE_KDE)
+/* `set` is the extension's setter, looked up when the page is built: a
+   tweak makes no mimi calls. */
+static void wheel_enabled(MimiNode node, void* item, void* user) {
+  (void)node;
+  const PFN_mimiSetQtBoolPropertyROP* set = user;
+  ui_check((*set)(item, "wheelEnabled", MIMI_TRUE), "wheelEnabled");
+}
+#elif defined(_WIN32)
+/* `set` is the extension's setter, looked up when the page is built: a
+   tweak makes no mimi calls. */
+static void compact(MimiNode node, void* element, void* user) {
+  (void)node;
+  const PFN_mimiSetWinUiPropertyROP* set = user;
+  ui_check((*set)(element, "SpinButtonPlacementMode", "Compact"),
+           "SpinButtonPlacementMode");
+}
+#endif
+
+static void platform_option(Page* p, MimiNode page) {
+  MimiNode section = ui_section(page, "A platform option");
+  MimiNode row = ui_row(section, MIMI_SPACING_MD);
+  MimiNode tweaked =
+      spin(row, "Tweaked", 1, 10, 1, 5, ui_on(tweaked_changed, p));
+  p->tweaked_text = mimiText(row, "5");
+#if defined(__APPLE__)
+  const char* about =
+      ui_appkit_tweak(tweaked, rounded, NULL)
+          ? "AppKit: the rounded bezel style gives the field round ends."
+          : "This port doesn't set it here.";
+#elif defined(_WIN32)
+  p->winui =
+      (PFN_mimiSetWinUiPropertyROP)ui_proc(tweaked, "mimiSetWinUiPropertyROP");
+  const char* about = p->winui && ui_winui_tweak(tweaked, compact, &p->winui)
+                          ? "WinUI: compact spin buttons show in a pop-up "
+                            "while the box has focus."
+                          : "This port doesn't set it here.";
+#elif defined(SHOWCASE_KDE)
+  p->qt = (PFN_mimiSetQtBoolPropertyROP)ui_proc(tweaked,
+                                                "mimiSetQtBoolPropertyROP");
+  const char* about = p->qt && ui_qt_tweak(tweaked, wheel_enabled, &p->qt)
+                          ? "Qt Quick: wheelEnabled lets the mouse wheel "
+                            "change the number under the pointer."
+                          : "This port doesn't set it here.";
+#else
+  const char* about =
+      ui_gtk_set_int(tweaked, &vertical)
+          ? "GTK: a vertical spin button puts its buttons above and below "
+            "the number."
+          : "This port doesn't set it here.";
+#endif
+  ui_caption(section, about);
+}
+
+void page_number_input(Showcase* app, MimiNode parent) {
+  (void)app;
+  Page* p = ui_new(sizeof *p);
+  MimiNode page = ui_page(parent, p, NULL);
+  gallery(page);
+  playground(p, page);
+  platform_option(p, page);
 }

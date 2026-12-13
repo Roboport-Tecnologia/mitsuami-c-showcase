@@ -8,306 +8,458 @@
      scroll to the last;
    - the lane is drawn by the app, as a Git client draws its commit graph:
      a line through every row and a dot in the kind's colour. Its cells
-     fill their rows, so the line joins from row to row.
-   - a raw platform setting: GTK's column separators, on this page's one
-     table rather than a second one, as the Rust page has. */
+     fill their rows, so the line joins from row to row, and are as wide
+     and high as the platform's body font size;
+   - a raw platform setting, on a second table of eight files: GTK's
+     column separators, AppKit's and Qt Quick's alternating rows, WinUI's
+     SingleSelectionFollowsFocus off (untested: only compiled). */
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
+
+#if defined(__APPLE__)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
+#if defined(SHOWCASE_KDE)
+#include <mitsuami/mitsuami_rop_qt_native.h>
+#endif
+#if defined(_WIN32)
+#include <mitsuami/mitsuami_rop_winui_native.h>
+#endif
 
 #include "pages.h"
-#include "ui.h"
 
-static const char *const extensions[] = {"txt", "png", "pdf", "zip"};
-static const char *const kinds[] = {"Plain Text", "PNG Image", "PDF Document", "ZIP Archive"};
+static const char* const extensions[] = {"txt", "png", "pdf", "zip"};
+static const char* const kinds[] = {"Plain Text", "PNG Image", "PDF Document",
+                                    "ZIP Archive"};
 /* Each kind's dot in the lane. */
 static const uint32_t kind_colors[] = {0x3278e6, 0x32aa50, 0xe63c3c, 0xf0961e};
 
-#define MAX_FILES 400
-
+/* A file's id is its row's key. */
 typedef struct {
-    unsigned id;
-    unsigned long long size;
-    unsigned modified;
+  MimiRowKey id;
+  unsigned long long size;
+  unsigned modified;
 } File;
 
-static File file(unsigned id)
-{
-    File f = {id, ((unsigned long long)id * 7919 % 5000) * 1024 + 300, id * 13 % 40};
-    return f;
+static File file(MimiRowKey id) {
+  File f = {id, (id * 7919 % 5000) * 1024 + 300, (unsigned)(id * 13 % 40)};
+  return f;
 }
 
-static void human_size(unsigned long long bytes, char *out, size_t size)
-{
-    if (bytes < 1000)
-        snprintf(out, size, "%llu bytes", bytes);
-    else if (bytes < 1000000)
-        snprintf(out, size, "%.0f KB", bytes / 1e3);
-    else
-        snprintf(out, size, "%.1f MB", bytes / 1e6);
+static void human_size(unsigned long long bytes, char* out, size_t size) {
+  if (bytes < 1000)
+    snprintf(out, size, "%llu bytes", bytes);
+  else if (bytes < 1000000)
+    snprintf(out, size, "%.0f KB", bytes / 1e3);
+  else
+    snprintf(out, size, "%.1f MB", bytes / 1e6);
 }
 
 enum { LANE, NAME, SIZE, KIND, MODIFIED };
-static const char *const by_names[] = {"", "Name", "Size", "", "Modified"};
+static const char* const by_names[] = {"", "Name", "Size", "", "Modified"};
 
-static struct {
-    File files[MAX_FILES];
-    size_t count;
-    unsigned next;
-    size_t sort_column;
-    bool descending;
-    char activated[64];
-    char keys[MAX_FILES][12];
-    uint32_t table, remove, caption;
-} play;
+/* A table's files and how its header sorts them: `count` files in room
+   for `room`. */
+typedef struct {
+  File* files;
+  uint32_t count, room;
+  uint32_t sort_column;
+  MimiSortOrder order;
+  MimiNode table;
+  /* The lane's cells' side: the platform's body font size, rounded. */
+  float lane;
+} Files;
 
-static int compare(const void *a, const void *b)
-{
-    const File *x = a, *y = b;
-    long long d = 0;
-    if (play.sort_column == SIZE)
-        d = (long long)x->size - (long long)y->size;
-    else if (play.sort_column == MODIFIED)
-        d = (long long)x->modified - (long long)y->modified;
-    if (d == 0)
-        d = (long long)x->id - (long long)y->id;
-    if (play.descending)
-        d = -d;
-    return d < 0 ? -1 : d > 0;
+/* `main` first: the main table's cells are given the page, as its files. */
+typedef struct {
+  Files main;
+  MimiRowKey next;
+  char activated[64];
+  MimiNode remove, caption;
+  /* The platform option's. */
+  Files other;
+#if defined(SHOWCASE_KDE)
+  /* Looked up as the page is built: a tweak can make no mimi calls. */
+  PFN_mimiSetQtBoolPropertyROP set_bool;
+#elif defined(_WIN32)
+  /* Looked up as the page is built: a tweak can make no mimi calls. */
+  PFN_mimiSetWinUiPropertyROP set_property;
+#endif
+} Page;
+
+/* `items`, with room for `want` of `size` bytes where it has room for
+   `*room`. */
+static void* reserve(void* items, uint32_t* room, uint32_t want, size_t size) {
+  if (want <= *room) return items;
+  uint32_t grown = *room ? *room * 2 : 32;
+  if (grown < want) grown = want;
+  void* more = realloc(items, grown * size);
+  if (!more) abort();
+  *room = grown;
+  return more;
 }
 
-static File *find(unsigned id)
-{
-    for (size_t i = 0; i < play.count; i++)
-        if (play.files[i].id == id)
-            return &play.files[i];
-    return NULL;
+static void add_file(Files* f, MimiRowKey id) {
+  f->files = reserve(f->files, &f->room, f->count + 1, sizeof *f->files);
+  f->files[f->count++] = file(id);
+}
+
+static void gone(void* user, MimiNode node,
+                 const MimiEventDataBaseHeader* event) {
+  (void)node;
+  (void)event;
+  Page* p = user;
+  free(p->main.files);
+  free(p->other.files);
+}
+
+/* The table's selected rows: `*count` of them, for the caller to free. */
+static MimiRowKey* selection(MimiNode table, uint32_t* count) {
+  MimiRowKey* keys = mimiGetRowSelectionAlloc(table, count);
+  if (!keys) abort();
+  return keys;
+}
+
+/* Whether `x` goes before `y`, as the header shows. */
+static bool before(const Files* p, const File* x, const File* y) {
+  long long d = 0;
+  if (p->sort_column == SIZE)
+    d = (long long)x->size - (long long)y->size;
+  else if (p->sort_column == MODIFIED)
+    d = (long long)x->modified - (long long)y->modified;
+  if (d == 0) d = (long long)x->id - (long long)y->id;
+  return p->order == MIMI_SORT_ORDER_DESCENDING ? d > 0 : d < 0;
+}
+
+/* An insertion sort: the files are mostly in order already. */
+static void sort(Files* p) {
+  for (uint32_t i = 1; i < p->count; i++) {
+    File f = p->files[i];
+    uint32_t j = i;
+    for (; j > 0 && before(p, &f, &p->files[j - 1]); j--)
+      p->files[j] = p->files[j - 1];
+    p->files[j] = f;
+  }
+}
+
+static File* find(Files* p, MimiRowKey id) {
+  for (uint32_t i = 0; i < p->count; i++)
+    if (p->files[i].id == id) return &p->files[i];
+  return NULL;
 }
 
 /* Sorted as the header shows. */
-static void show(void)
-{
-    qsort(play.files, play.count, sizeof(File), compare);
-    const char *keys[MAX_FILES];
-    for (size_t i = 0; i < play.count; i++) {
-        snprintf(play.keys[i], sizeof play.keys[i], "%u", play.files[i].id);
-        keys[i] = play.keys[i];
-    }
-    ui_list_set_keys(play.table, keys, play.count);
-    size_t selected = mitsuami_list_selected_count(play.table);
-    ui_set_bool(play.remove, MITSUAMI_BOOL_PROP_ENABLED, selected > 0);
-    char text[256];
-    snprintf(text, sizeof text, "Sorted by %s, %s; %zu of %zu selected; last activated: %s", by_names[play.sort_column],
-             play.descending ? "Descending" : "Ascending", selected, play.count, play.activated);
-    ui_set_text(play.caption, MITSUAMI_TEXT_PROP_TEXT, text);
+static void show_files(Files* f) {
+  sort(f);
+  MimiRowKey* keys = malloc((f->count ? f->count : 1) * sizeof *keys);
+  if (!keys) abort();
+  for (uint32_t i = 0; i < f->count; i++) keys[i] = f->files[i].id;
+  ui_check(mimiSetRows(f->table, f->count, keys), "rows");
+  free(keys);
 }
 
-static MitsuamiColor color(uint32_t semantic, uint32_t rgb)
-{
-    MitsuamiColor c = {semantic, (uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8), (uint8_t)rgb, 255};
-    return c;
+static void show(Page* p) {
+  show_files(&p->main);
+  uint32_t selected = 0;
+  free(selection(p->main.table, &selected));
+  mimiSetEnabled(p->remove, selected > 0);
+  mimiSetTextf(
+      p->caption, MIMI_TEXT_PROPERTY_TEXT,
+      "Sorted by %s, %s; %u of %u selected; last activated: %s",
+      by_names[p->main.sort_column],
+      p->main.order == MIMI_SORT_ORDER_DESCENDING ? "Descending" : "Ascending",
+      selected, p->main.count, p->activated);
 }
 
 /* A lane through the rows, drawn to the cell's size: the row is as high as
-   the platform makes it. */
-static void draw_lane(void *user, uint32_t node, MitsuamiCanvas *canvas, float width, float height)
-{
-    (void)node;
-    uint32_t rgb = kind_colors[(uintptr_t)user];
-    float x = width / 2, d = 8;
-    mitsuami_canvas_rect(canvas, x - 1, 0, 2, height, 0, 0, color(1, 0));
-    mitsuami_canvas_ellipse(canvas, x - d / 2, height / 2 - d / 2, d, d, 0, color(9, rgb));
+   the platform makes it. Its `user` is the kind. */
+static void draw_lane(MimiNode node, MimiCanvas canvas, MimiExtent2Df size,
+                      void* userData) {
+  (void)node;
+  uint32_t rgb = kind_colors[(uintptr_t)ui_user(userData)];
+  float x = size.width / 2, d = 8;
+  MimiRect2Df line = {{x - 1, 0}, {2, size.height}};
+  mimiCanvasDrawRect(canvas, &line, 0,
+                     mimiColorSemantic(MIMI_SEMANTIC_COLOR_SECONDARY_LABEL), 0);
+  MimiRect2Df dot = {{x - d / 2, size.height / 2 - d / 2}, {d, d}};
+  mimiCanvasDrawEllipse(canvas, &dot,
+                        mimiColorRgba((uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8),
+                                      (uint8_t)rgb, 255),
+                        0);
 }
 
-static uint32_t cell(const char *text, bool end)
-{
-    uint32_t id = ui_text(text);
-    ui_set_number(id, MITSUAMI_NUMBER_PROP_MAX_LINES, 1);
-    if (end)
-        ui_set_enum(id, MITSUAMI_ENUM_PROP_TEXT_ALIGN, 2);
-    return id;
+static MimiNode cell_text(MimiNode parent, const char* text, bool end) {
+  MimiNode node = mimiText(parent, text);
+  mimiSetMaxLines(node, 1);
+  if (end) mimiSetTextAlign(node, MIMI_TEXT_ALIGN_END);
+  return node;
 }
 
-static uint32_t build_cell(void *user, uint32_t table, const uint8_t *key, size_t len, size_t column)
-{
-    (void)user;
-    (void)table;
-    char id_text[16];
-    snprintf(id_text, sizeof id_text, "%.*s", (int)len, (const char *)key);
-    File *f = find((unsigned)strtoul(id_text, NULL, 10));
-    if (!f)
-        return 0;
-    size_t kind = f->id % 4;
-    char text[64];
-    switch (column) {
+static void build_cell(MimiNode table, MimiNode cell, MimiRowKey key,
+                       uint32_t column, void* userData) {
+  (void)table;
+  Files* files = ui_user(userData);
+  const File* f = find(files, key);
+  if (!f) return;
+  size_t kind = f->id % 4;
+  char text[64];
+  switch (column) {
     case LANE: {
-        MitsuamiDrawnCallbacks callbacks = {draw_lane, (void *)(uintptr_t)kind};
-        uint32_t lane = ui_node(mitsuami_create_drawn(mitsuami_str("Lane"), callbacks, 16, 16), "drawn");
-        ui_check(mitsuami_drawn_set_semantics(lane, 1, mitsuami_str(""), 0), "semantics");
-        return lane;
+      MimiNode lane = mimiDrawn(cell, ui_on(NULL, (void*)(uintptr_t)kind),
+                                {files->lane, files->lane}, 0, draw_lane,
+                                .grow = 1, .alignSelf = MIMI_ALIGN_STRETCH);
+      mimiSetA11yRole(lane, MIMI_A11Y_ROLE_IMAGE);
+      break;
     }
     case NAME: {
-        uint32_t row = ui_row(SP_SM);
-        uint32_t icon = ui_create(MITSUAMI_KIND_ICON);
-        bool image = kind == 1;
-        ui_set_text(icon, MITSUAMI_TEXT_PROP_ICON,
-                    image ? UI_ICON("photo", "image-x-generic", "\xEE\xAE\x9F")
-                          : UI_ICON("doc", "text-x-generic", "\xEE\xA2\xA5"));
-        snprintf(text, sizeof text, "File %u.%s", f->id, extensions[kind]);
-        uint32_t name = cell(text, false);
-        ui_check(mitsuami_set_grow(name, 1), "grow");
-        ui_check(mitsuami_set_shrink(name, 1), "shrink");
-        ui_check(mitsuami_set_basis(name, mitsuami_px(0)), "basis");
-        ui_add(row, icon, name, 0);
-        return row;
+      MimiNode row = ui_row(cell, MIMI_SPACING_SM);
+      bool image = kind == 1;
+      MimiNode icon =
+          mimiIcon(row, image ? UI_ICON("photo", "image-x-generic",
+                                        "image-x-generic", "\xEE\xAE\x9F")
+                              : UI_ICON("doc", "text-x-generic",
+                                        "text-x-generic", "\xEE\xA2\xA5"));
+      mimiSetA11yHidden(icon, MIMI_TRUE);
+      snprintf(text, sizeof text, "File %llu.%s", (unsigned long long)f->id,
+               extensions[kind]);
+      MimiNode name =
+          mimiText(row, text, .grow = 1, .shrink = 1, .basis = UI_PT(0));
+      mimiSetMaxLines(name, 1);
+      break;
     }
     case SIZE:
-        human_size(f->size, text, sizeof text);
-        return cell(text, true);
+      human_size(f->size, text, sizeof text);
+      cell_text(cell, text, true);
+      break;
     case KIND:
-        return cell(kinds[kind], false);
+      cell_text(cell, kinds[kind], false);
+      break;
     default:
-        if (f->modified == 0)
-            snprintf(text, sizeof text, "Today");
-        else if (f->modified == 1)
-            snprintf(text, sizeof text, "Yesterday");
-        else
-            snprintf(text, sizeof text, "%u days ago", f->modified);
-        return cell(text, false);
-    }
+      if (f->modified == 0)
+        snprintf(text, sizeof text, "Today");
+      else if (f->modified == 1)
+        snprintf(text, sizeof text, "Yesterday");
+      else
+        snprintf(text, sizeof text, "%u days ago", f->modified);
+      cell_text(cell, text, false);
+  }
 }
 
-static void release_cell(void *user, uint32_t table, uint32_t node)
-{
-    (void)user;
-    (void)table;
-    (void)node;
+static void table_event(void* user, MimiNode node,
+                        const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataRowActivated* activated = mimiEventAsRowActivated(event);
+  const MimiEventDataTableSortChanged* sorted =
+      mimiEventAsTableSortChanged(event);
+  if (activated) {
+    snprintf(p->activated, sizeof p->activated, "File %llu.%s",
+             (unsigned long long)activated->row,
+             extensions[activated->row % 4]);
+  } else if (sorted) {
+    p->main.sort_column = sorted->column;
+    p->main.order = sorted->order;
+  } else if (!mimiEventAsRowSelectionChanged(event)) {
+    return;
+  }
+  show(p);
 }
 
-static void selection_changed(void *user, uint32_t table)
-{
-    (void)user;
-    (void)table;
-    show();
+static void add(void* user, MimiNode node,
+                const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  if (!mimiEventAsClicked(event)) return;
+  MimiRowKey id = p->next++;
+  add_file(&p->main, id);
+  show_files(&p->main);
+  ui_check(mimiSetRowSelection(p->main.table, 1, &id), "selection");
+  show(p);
 }
 
-static void activated(void *user, uint32_t table, const uint8_t *key, size_t len)
-{
-    (void)user;
-    (void)table;
-    char id_text[16];
-    snprintf(id_text, sizeof id_text, "%.*s", (int)len, (const char *)key);
-    unsigned id = (unsigned)strtoul(id_text, NULL, 10);
-    snprintf(play.activated, sizeof play.activated, "File %u.%s", id, extensions[id % 4]);
-    show();
+static void remove_selected(void* user, MimiNode node,
+                            const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  if (!mimiEventAsClicked(event)) return;
+  Files* f = &p->main;
+  uint32_t count = 0, kept = 0;
+  MimiRowKey* selected = selection(f->table, &count);
+  for (uint32_t i = 0; i < f->count; i++) {
+    bool doomed = false;
+    for (uint32_t j = 0; j < count; j++)
+      doomed |= selected[j] == f->files[i].id;
+    if (!doomed) f->files[kept++] = f->files[i];
+  }
+  free(selected);
+  f->count = kept;
+  ui_check(mimiSetRowSelection(p->main.table, 0, NULL), "selection");
+  show(p);
 }
 
-static void sorted(void *user, uint32_t table, size_t column, bool descending)
-{
-    (void)user;
-    (void)table;
-    play.sort_column = column;
-    play.descending = descending;
-    show();
+static void scroll_to_last(void* user, MimiNode node,
+                           const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  Files* f = &p->main;
+  if (mimiEventAsClicked(event) && f->count)
+    ui_check(mimiScrollToRow(f->table, f->files[f->count - 1].id), "scroll");
 }
 
-enum { ADD, REMOVE, SCROLL, SEVERAL };
-
-static void play_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    uintptr_t which = (uintptr_t)user;
-    if (which == SEVERAL) {
-        if (event->kind == MITSUAMI_EVENT_KIND_CHANGED)
-            ui_set_enum(play.table, MITSUAMI_ENUM_PROP_SELECTION_MODE, event->flag ? 2 : 1);
-        return;
-    }
-    if (event->kind != MITSUAMI_EVENT_KIND_CLICK)
-        return;
-    if (which == ADD && play.count < MAX_FILES) {
-        unsigned id = play.next++;
-        play.files[play.count++] = file(id);
-        show();
-        char key[12];
-        snprintf(key, sizeof key, "%u", id);
-        MitsuamiStr selected = mitsuami_str(key);
-        ui_check(mitsuami_list_set_selected(play.table, &selected, 1), "selection");
-    } else if (which == REMOVE) {
-        char buf[4096];
-        const char *gone[MAX_FILES];
-        size_t n = ui_list_selected(play.table, buf, sizeof buf, gone, MAX_FILES), kept = 0;
-        for (size_t i = 0; i < play.count; i++) {
-            bool doomed = false;
-            for (size_t j = 0; j < n; j++)
-                doomed |= strtoul(gone[j], NULL, 10) == play.files[i].id;
-            if (!doomed)
-                play.files[kept++] = play.files[i];
-        }
-        play.count = kept;
-        ui_check(mitsuami_list_set_selected(play.table, NULL, 0), "selection");
-    } else if (which == SCROLL && play.count) {
-        ui_check(mitsuami_list_scroll_to(play.table, mitsuami_str(play.keys[play.count - 1])), "scroll");
-        return;
-    }
-    show();
+static void several_toggled(void* user, MimiNode node,
+                            const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (toggled)
+    mimiSetSelectionMode(p->main.table, toggled->checked
+                                            ? MIMI_SELECTION_MODE_MULTIPLE
+                                            : MIMI_SELECTION_MODE_SINGLE);
 }
 
-uint32_t page_table(void)
-{
-    play.count = 0;
-    for (unsigned id = 0; id < 200; id++)
-        play.files[play.count++] = file(id);
-    play.next = 200;
-    play.sort_column = NAME;
-    play.descending = false;
-    snprintf(play.activated, sizeof play.activated, "none");
-
-    /* WinUI's header pads its title more, and keeps room for the sort
-       glyph. */
+/* The page's columns, and a table of them sorted by Name. */
+static MimiNode files_table(MimiNode parent, Files* f, UiHandler handler,
+                            void* user, float height, float grow) {
+  /* WinUI's header pads its title more, and keeps room for the sort
+     glyph. */
 #ifdef _WIN32
-    float lane = 72;
+  float lane = 72;
 #else
-    float lane = 44;
+  float lane = 44;
 #endif
-    MitsuamiTableColumn columns[] = {
-        {mitsuami_str("Lane"), lane, false, false, true},
-        {mitsuami_str("Name"), 0, true, true, false},
-        {mitsuami_str("Size"), 80, false, true, false},
-        {mitsuami_str("Kind"), 110, false, false, false},
-        {mitsuami_str("Modified"), 100, false, true, false},
-    };
-    MitsuamiTableCallbacks callbacks;
-    memset(&callbacks, 0, sizeof callbacks);
-    callbacks.build_cell = build_cell;
-    callbacks.release_cell = release_cell;
-    callbacks.selection_changed = selection_changed;
-    callbacks.activated = activated;
-    callbacks.sorted = sorted;
-    play.table = ui_node(mitsuami_create_table(callbacks, columns, UI_LEN(columns)), "table");
-    ui_check(mitsuami_table_set_sort(play.table, NAME, false), "sort");
-    ui_set_enum(play.table, MITSUAMI_ENUM_PROP_SELECTION_MODE, 2);
-    ui_set_enum(play.table, MITSUAMI_ENUM_PROP_LIST_STYLE, 2);
-    ui_check(mitsuami_set_size(play.table, mitsuami_auto(), mitsuami_px(300)), "size");
-    ui_check(mitsuami_set_grow(play.table, 1), "grow");
+  const MimiTableColumn columns[] = {
+      {MIMI_TYPE_TABLE_COLUMN, NULL, "Lane", lane,
+       MIMI_TABLE_COLUMN_FILLS_ROW_BIT},
+      {MIMI_TYPE_TABLE_COLUMN, NULL, "Name", 0,
+       MIMI_TABLE_COLUMN_EXPAND_BIT | MIMI_TABLE_COLUMN_SORTABLE_BIT},
+      {MIMI_TYPE_TABLE_COLUMN, NULL, "Size", 80,
+       MIMI_TABLE_COLUMN_SORTABLE_BIT},
+      {MIMI_TYPE_TABLE_COLUMN, NULL, "Kind", 110, 0},
+      {MIMI_TYPE_TABLE_COLUMN, NULL, "Modified", 100,
+       MIMI_TABLE_COLUMN_SORTABLE_BIT},
+  };
+  f->sort_column = NAME;
+  f->order = MIMI_SORT_ORDER_ASCENDING;
+  MimiPlatformMetrics metrics;
+  ui_check(mimiGetPlatformMetrics(ui_instance(parent), &metrics), "metrics");
+  f->lane = roundf(metrics.bodySize);
+  f->table =
+      mimiTable(parent, ui_on(handler, user), .columnCount = UI_LEN(columns),
+                .columns = columns, .pfnBuildCell = build_cell,
+                .height = UI_PT(height), .grow = grow);
+  ui_check(mimiSetTableSort(f->table, NAME, MIMI_SORT_ORDER_ASCENDING), "sort");
+  return f->table;
+}
 
-    uint32_t page = ui_page();
-    uint32_t section = ui_section("Files");
-    ui_check(mitsuami_set_grow(section, 1), "grow");
-    uint32_t buttons = ui_row(SP_SM);
-    play.remove = ui_button("Remove selected", play_event, (void *)REMOVE);
-    uint32_t several = ui_labelled(MITSUAMI_KIND_SWITCH, "Select several");
-    ui_set_bool(several, MITSUAMI_BOOL_PROP_CHECKED, true);
-    ui_on(several, play_event, (void *)SEVERAL);
-    ui_add(buttons, ui_button("Add", play_event, (void *)ADD), play.remove,
-           ui_button("Scroll to last", play_event, (void *)SCROLL), ui_text("Select several"), several, 0);
-    play.caption = ui_caption("");
-    show();
-    bool gtk = ui_gtk_set_int(play.table, "gtk_column_view_set_show_column_separators", 1);
-    ui_add(section, buttons, play.table, play.caption,
-           ui_caption(gtk ? "A platform option, GTK: show-column-separators draws a line between columns."
-                          : "A platform option: this port sets one on GTK only."),
-           0);
-    ui_add(page, section, 0);
-    return page;
+static void playground(Page* p, MimiNode page) {
+  for (MimiRowKey id = 0; id < 200; id++) add_file(&p->main, id);
+  p->next = 200;
+  snprintf(p->activated, sizeof p->activated, "none");
+
+  MimiNode section = ui_section(page, "Files");
+  mimiSetGrow(section, 1);
+  MimiNode buttons = ui_row(section, MIMI_SPACING_SM);
+  mimiButton(buttons, "Add", ui_on(add, p));
+  p->remove = mimiButton(buttons, "Remove selected", ui_on(remove_selected, p));
+  mimiButton(buttons, "Scroll to last", ui_on(scroll_to_last, p));
+  mimiText(buttons, "Select several");
+  MimiNode several =
+      mimiSwitch(buttons, "Select several", ui_on(several_toggled, p));
+  mimiSetChecked(several, MIMI_TRUE);
+
+  MimiNode table = files_table(section, &p->main, table_event, p, 300, 1);
+  mimiSetSelectionMode(table, MIMI_SELECTION_MODE_MULTIPLE);
+  mimiSetListStyle(table, MIMI_LIST_STYLE_FRAMED);
+  p->caption = ui_caption(section, "");
+  show(p);
+}
+
+/* The platform option's table sorts itself, as the header asks. */
+static void other_event(void* user, MimiNode node,
+                        const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Files* f = user;
+  const MimiEventDataTableSortChanged* sorted =
+      mimiEventAsTableSortChanged(event);
+  if (!sorted) return;
+  f->sort_column = sorted->column;
+  f->order = sorted->order;
+  show_files(f);
+}
+
+#if defined(__APPLE__)
+/* As Rust's tweak: on the table's NSTableView. */
+static void stripes(MimiNode node, void* view, void* user) {
+  (void)node;
+  (void)user;
+  BOOL table = ((BOOL (*)(void*, SEL, Class))objc_msgSend)(
+      view, sel_registerName("isKindOfClass:"), objc_getClass("NSTableView"));
+  if (!table) return;
+  ((void (*)(void*, SEL, BOOL))objc_msgSend)(
+      view, sel_registerName("setUsesAlternatingRowBackgroundColors:"), YES);
+}
+#elif defined(SHOWCASE_KDE)
+static void stripes(MimiNode node, void* view, void* user) {
+  (void)node;
+  PFN_mimiSetQtBoolPropertyROP set_bool = *(PFN_mimiSetQtBoolPropertyROP*)user;
+  ui_check(set_bool(view, "alternatingRows", MIMI_TRUE), "alternatingRows");
+}
+#elif defined(_WIN32)
+static void select_on_space(MimiNode node, void* view, void* user) {
+  (void)node;
+  PFN_mimiSetWinUiPropertyROP set_property =
+      *(PFN_mimiSetWinUiPropertyROP*)user;
+  ui_check(set_property(view, "SingleSelectionFollowsFocus", "False"),
+           "SingleSelectionFollowsFocus");
+}
+#endif
+
+static void platform_option(Page* p, MimiNode page) {
+  Files* f = &p->other;
+  for (MimiRowKey id = 0; id < 8; id++) add_file(f, id);
+  MimiNode section = ui_section(page, "A platform option");
+  MimiNode table = files_table(section, f, other_event, f, 180, 0);
+  /* Nothing is bound to its selection, so it has none, as in Rust. */
+  mimiSetSelectionMode(table, MIMI_SELECTION_MODE_NONE);
+  show_files(f);
+#if defined(__APPLE__)
+  const char* about =
+      ui_appkit_tweak(table, stripes, NULL)
+          ? "AppKit: usesAlternatingRowBackgroundColors stripes the rows."
+          : "This port doesn't set it here.";
+#elif defined(_WIN32)
+  p->set_property =
+      (PFN_mimiSetWinUiPropertyROP)ui_proc(table, "mimiSetWinUiPropertyROP");
+  const char* about =
+      p->set_property &&
+              ui_winui_tweak(table, select_on_space, &p->set_property)
+          ? "WinUI: SingleSelectionFollowsFocus off lets the arrow keys move "
+            "without selecting; Space selects."
+          : "This port doesn't set it here.";
+#elif defined(SHOWCASE_KDE)
+  p->set_bool =
+      (PFN_mimiSetQtBoolPropertyROP)ui_proc(table, "mimiSetQtBoolPropertyROP");
+  const char* about = p->set_bool && ui_qt_tweak(table, stripes, &p->set_bool)
+                          ? "Qt Quick: alternatingRows stripes the rows."
+                          : "This port doesn't set it here.";
+#else
+  static const UiGtkInt separators = {
+      "gtk_column_view_set_show_column_separators", 1};
+  const char* about =
+      ui_gtk_set_int(table, &separators)
+          ? "GTK: show-column-separators draws a line between columns."
+          : "This port doesn't set it here.";
+#endif
+  ui_caption(section, about);
+}
+
+void page_table(Showcase* app, MimiNode parent) {
+  (void)app;
+  Page* p = ui_new(sizeof *p);
+  MimiNode page = ui_page(parent, p, gone);
+  playground(p, page);
+  platform_option(p, page);
 }

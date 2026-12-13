@@ -7,192 +7,270 @@
      item and separators. The log under it says what was chosen.
    - A menu built as it opens: Finish names the branch chosen beside it
      when the menu opens, and isn't there on main.
-   - a raw platform setting: GTK's direction up. */
+   - a raw platform setting, through the platform's native tweak: GTK's
+     direction up, AppKit's large control size, Qt Quick's flat button, WinUI's
+     corner radius (untested: only compiled). */
 
 #include <stdio.h>
 
+#if defined(__APPLE__)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
+
+#include <mitsuami/mitsuami_rop_qt_native.h>
+#include <mitsuami/mitsuami_rop_winui_native.h>
+
 #include "pages.h"
-#include "ui.h"
 
-#define PLUS UI_ICON("plus", "list-add-symbolic", "\xEE\x9C\x90")
+#define PLUS UI_ICON("plus", "list-add-symbolic", "list-add", "\xEE\x9C\x90")
 
-static uint32_t add_button(const char *icon, bool icon_only, uint32_t style, bool enabled)
-{
-    MitsuamiMenuEntry menu[] = {ui_item(1, "Disc image\xE2\x80\xA6"), ui_item(2, "Folder\xE2\x80\xA6"), ui_separator(),
-                                ui_item(3, "Guest tools")};
-    uint32_t id = ui_labelled(MITSUAMI_KIND_MENU_BUTTON, "Add");
-    if (icon)
-        ui_set_text(id, MITSUAMI_TEXT_PROP_ICON, icon);
-    if (icon_only) {
-        ui_set_bool(id, MITSUAMI_BOOL_PROP_ICON_ONLY, true);
-        ui_set_text(id, MITSUAMI_TEXT_PROP_TOOLTIP, "Add");
-    }
-    ui_set_enum(id, MITSUAMI_ENUM_PROP_BUTTON_STYLE, style);
-    ui_set_bool(id, MITSUAMI_BOOL_PROP_ENABLED, enabled);
-    ui_set_menu(id, menu, UI_LEN(menu));
-    return id;
+static void set_menu(MimiNode button, const MimiMenuItem* items,
+                     uint32_t count) {
+  ui_check(mimiSetMenu(button, MIMI_MENU_TARGET_BUTTON_MENU, count, items),
+           "menu");
 }
 
-static uint32_t gallery(void)
-{
-    uint32_t section = ui_section("Menu buttons");
-    uint32_t row = ui_row(SP_MD);
-    ui_add(row, add_button(NULL, false, 0, true), add_button(PLUS, false, 0, true), add_button(PLUS, true, 0, true),
-           add_button(PLUS, false, 2, true), add_button(NULL, false, 0, false), 0);
-    ui_add(section, row, 0);
-    return section;
+static void add_button(MimiNode row, const char* icon, MimiBool32 icon_only,
+                       MimiButtonStyle style, MimiBool32 enabled) {
+  const MimiMenuItem menu[] = {
+      MIMI_MENU_ITEM(1, "Disc image\xE2\x80\xA6"),
+      MIMI_MENU_ITEM(2, "Folder\xE2\x80\xA6"),
+      MIMI_MENU_SEPARATOR,
+      MIMI_MENU_ITEM(3, "Guest tools"),
+  };
+  MimiNode button = mimiMenuButton(row, "Add");
+  if (icon) mimiSetIcon(button, icon);
+  if (icon_only) {
+    mimiSetIconOnly(button, MIMI_TRUE);
+    mimiSetTooltip(button, "Add");
+  }
+  mimiSetButtonStyle(button, style);
+  mimiSetEnabled(button, enabled);
+  set_menu(button, menu, UI_LEN(menu));
+}
+
+static void gallery(MimiNode page) {
+  MimiNode section = ui_section(page, "Menu buttons");
+  MimiNode row = ui_row(section, MIMI_SPACING_MD);
+  add_button(row, NULL, MIMI_FALSE, MIMI_BUTTON_STYLE_AUTOMATIC, MIMI_TRUE);
+  add_button(row, PLUS, MIMI_FALSE, MIMI_BUTTON_STYLE_AUTOMATIC, MIMI_TRUE);
+  add_button(row, PLUS, MIMI_TRUE, MIMI_BUTTON_STYLE_AUTOMATIC, MIMI_TRUE);
+  add_button(row, PLUS, MIMI_FALSE, MIMI_BUTTON_STYLE_BORDERLESS, MIMI_TRUE);
+  add_button(row, NULL, MIMI_FALSE, MIMI_BUTTON_STYLE_AUTOMATIC, MIMI_FALSE);
 }
 
 enum { START_STOP = 1, RESET, SLOW, NORMAL, FAST, SOUND };
-static const char *const speeds[] = {"Slow", "Normal", "Fast"};
+static const char* const speeds[] = {"Slow", "Normal", "Fast"};
 
-static struct {
-    bool running, sound;
-    unsigned speed;
-    const char *said;
-    uint32_t button, state, log;
-} machine;
+static const char* const branches[] = {"main", "feature/login", "release/2.0"};
 
-/* The menu as the machine's state has it: set again whenever it changes. */
-static void show_machine(void)
-{
-    MitsuamiMenuEntry menu[] = {
-        ui_item(START_STOP, machine.running ? "Stop" : "Start"),
-        ui_item_with(RESET, "Reset", machine.running, 0),
-        ui_separator(),
-        ui_submenu("Speed"),
-        ui_item_with(SLOW, "Slow", true, machine.speed == 0 ? 4 : 3),
-        ui_item_with(NORMAL, "Normal", true, machine.speed == 1 ? 4 : 3),
-        ui_item_with(FAST, "Fast", true, machine.speed == 2 ? 4 : 3),
-        ui_submenu_end(),
-        ui_item_with(SOUND, "Sound", true, machine.sound ? 2 : 1),
-    };
-    ui_set_menu(machine.button, menu, UI_LEN(menu));
-    ui_set_text(machine.state, MITSUAMI_TEXT_PROP_TEXT,
-                machine.running ? "Windows 98 is running" : "Windows 98 is off");
-    char text[256];
-    snprintf(text, sizeof text, "%s \xC2\xB7 speed %s \xC2\xB7 sound %s", machine.said, speeds[machine.speed],
-             machine.sound ? "on" : "off");
-    ui_set_text(machine.log, MITSUAMI_TEXT_PROP_TEXT, text);
+typedef struct {
+  /* The machine's. */
+  MimiBool32 running, sound;
+  unsigned speed;
+  const char* said;
+  MimiNode button, state, log;
+  /* The flow's. */
+  size_t branch;
+  MimiNode flow_log;
+  /* The platform option's Qt setter. */
+  PFN_mimiSetQtBoolPropertyROP qt;
+  /* Its WinUI setter. */
+  PFN_mimiSetWinUiPropertyROP winui;
+} Page;
+
+static MimiMenuCheck radio(bool on) {
+  return on ? MIMI_MENU_CHECK_RADIO_ON : MIMI_MENU_CHECK_RADIO_OFF;
 }
 
-static void chose(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)user;
-    (void)node;
-    if (event->kind != MITSUAMI_EVENT_KIND_MENU_ITEM)
-        return;
-    switch (event->index) {
+/* The menu as the machine's state has it: set again whenever it changes. */
+static void show_machine(Page* p) {
+  const MimiMenuItem menu[] = {
+      MIMI_MENU_ITEM(START_STOP, p->running ? "Stop" : "Start"),
+      MIMI_MENU_ITEM(RESET, "Reset", .disabled = !p->running),
+      MIMI_MENU_SEPARATOR,
+      MIMI_MENU_SUBMENU("Speed"),
+      MIMI_MENU_ITEM(SLOW, "Slow", .check = radio(p->speed == 0)),
+      MIMI_MENU_ITEM(NORMAL, "Normal", .check = radio(p->speed == 1)),
+      MIMI_MENU_ITEM(FAST, "Fast", .check = radio(p->speed == 2)),
+      MIMI_MENU_SUBMENU_END,
+      MIMI_MENU_ITEM(SOUND, "Sound",
+                     .check = p->sound ? MIMI_MENU_CHECK_CHECKBOX_ON
+                                       : MIMI_MENU_CHECK_CHECKBOX_OFF),
+  };
+  set_menu(p->button, menu, UI_LEN(menu));
+  mimiSetText(p->state,
+              p->running ? "Windows 98 is running" : "Windows 98 is off");
+  mimiSetTextf(p->log, MIMI_TEXT_PROPERTY_TEXT,
+               "%s \xC2\xB7 speed %s \xC2\xB7 sound %s", p->said,
+               speeds[p->speed], p->sound ? "on" : "off");
+}
+
+static void chose(void* user, MimiNode node,
+                  const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataMenuItemChosen* chosen = mimiEventAsMenuItemChosen(event);
+  if (!chosen) return;
+  switch (chosen->itemId) {
     case START_STOP:
-        machine.running = !machine.running;
-        machine.said = machine.running ? "Started" : "Stopped";
-        break;
+      p->running = !p->running;
+      p->said = p->running ? "Started" : "Stopped";
+      break;
     case RESET:
-        machine.said = "Reset";
-        break;
+      p->said = "Reset";
+      break;
     case SLOW:
     case NORMAL:
     case FAST:
-        machine.speed = (unsigned)(event->index - SLOW);
-        break;
+      p->speed = chosen->itemId - SLOW;
+      break;
     case SOUND:
-        machine.sound = !machine.sound;
-        break;
-    }
-    show_machine();
+      p->sound = !p->sound;
+      break;
+  }
+  show_machine(p);
 }
 
-static uint32_t a_machine(void)
-{
-    machine.running = false;
-    machine.sound = true;
-    machine.speed = 1;
-    machine.said = "Nothing chosen yet";
-    uint32_t section = ui_section("A machine");
-    uint32_t row = ui_row(SP_MD);
-    machine.state = ui_text("");
-    ui_check(mitsuami_set_grow(machine.state, 1), "grow");
-    machine.button = ui_labelled(MITSUAMI_KIND_MENU_BUTTON, "Actions");
-    ui_on(machine.button, chose, NULL);
-    machine.log = ui_caption("");
-    show_machine();
-    ui_add(row, machine.state, machine.button, 0);
-    ui_add(section, row, machine.log, 0);
-    return section;
+static void a_machine(Page* p, MimiNode page) {
+  p->running = MIMI_FALSE;
+  p->sound = MIMI_TRUE;
+  p->speed = 1;
+  p->said = "Nothing chosen yet";
+  MimiNode section = ui_section(page, "A machine");
+  MimiNode row = ui_row(section, MIMI_SPACING_MD);
+  p->state = mimiText(row, "", .grow = 1);
+  p->button = mimiMenuButton(row, "Actions", ui_on(chose, p));
+  p->log = ui_caption(section, "");
+  show_machine(p);
 }
 
-static const char *const branches[] = {"main", "feature/login", "release/2.0"};
-
-static struct {
-    size_t branch;
-    uint32_t log;
-    char finish[64], finished[96];
-} flow;
-
-/* Reads the branch chosen as the menu opens. */
-static void build_flow(void *user, uint32_t node)
-{
-    (void)user;
-    snprintf(flow.finish, sizeof flow.finish, "Finish %s", branches[flow.branch]);
-    MitsuamiMenuEntry menu[] = {ui_item(1, "Start Feature\xE2\x80\xA6"), ui_item(2, flow.finish)};
-    ui_set_menu(node, menu, flow.branch == 0 ? 1 : 2);
+static void branch_chosen(void* user, MimiNode node,
+                          const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataSelectionChanged* chosen =
+      mimiEventAsSelectionChanged(event);
+  if (chosen) p->branch = chosen->index;
 }
 
-static void flow_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    if ((uintptr_t)user == 0) {
-        if (event->kind == MITSUAMI_EVENT_KIND_CHANGED)
-            flow.branch = (size_t)event->index;
-        return;
-    }
-    if (event->kind != MITSUAMI_EVENT_KIND_MENU_ITEM)
-        return;
-    if (event->index == 1) {
-        ui_set_text(flow.log, MITSUAMI_TEXT_PROP_TEXT, "Started a feature");
-    } else {
-        snprintf(flow.finished, sizeof flow.finished, "Finished %s", branches[flow.branch]);
-        ui_set_text(flow.log, MITSUAMI_TEXT_PROP_TEXT, flow.finished);
-    }
+/* Reads the branch chosen as the menu opens, and says what was chosen. */
+static void flow(void* user, MimiNode node,
+                 const MimiEventDataBaseHeader* event) {
+  Page* p = user;
+  if (mimiEventAsMenuOpening(event)) {
+    char finish[64];
+    snprintf(finish, sizeof finish, "Finish %s", branches[p->branch]);
+    const MimiMenuItem menu[] = {
+        MIMI_MENU_ITEM(1, "Start Feature\xE2\x80\xA6"),
+        MIMI_MENU_ITEM(2, finish),
+    };
+    set_menu(node, menu, p->branch == 0 ? 1 : 2);
+    return;
+  }
+  const MimiEventDataMenuItemChosen* chosen = mimiEventAsMenuItemChosen(event);
+  if (!chosen) return;
+  if (chosen->itemId == 1)
+    mimiSetText(p->flow_log, "Started a feature");
+  else
+    mimiSetTextf(p->flow_log, MIMI_TEXT_PROPERTY_TEXT, "Finished %s",
+                 branches[p->branch]);
 }
 
-static uint32_t git_flow(void)
-{
-    flow.branch = 0;
-    uint32_t section = ui_section("Built as it opens");
-    uint32_t row = ui_row(SP_MD);
-    uint32_t branch = ui_select("Branch", branches, UI_LEN(branches), 0);
-    ui_on(branch, flow_event, (void *)0);
-    uint32_t button = ui_labelled(MITSUAMI_KIND_MENU_BUTTON, "Git-Flow");
-    ui_check(mitsuami_set_menu_on_open(button, build_flow, NULL), "menu on open");
-    ui_on(button, flow_event, (void *)1);
-    flow.log = ui_caption("Nothing chosen yet");
-    ui_add(row, branch, button, 0);
-    ui_add(section, row, flow.log, 0);
-    return section;
+static void git_flow(Page* p, MimiNode page) {
+  p->branch = 0;
+  MimiNode section = ui_section(page, "Built as it opens");
+  MimiNode row = ui_row(section, MIMI_SPACING_MD);
+  MimiNode branch = mimiSelect(row, ui_on(branch_chosen, p));
+  mimiSetLabel(branch, "Branch");
+  mimiSetOptions(branch, UI_LEN(branches), branches);
+  mimiSetSelected(branch, 0);
+  MimiNode button = mimiMenuButton(row, "Git-Flow", ui_on(flow, p));
+  mimiSetBuildsButtonMenu(button, MIMI_TRUE);
+  p->flow_log = ui_caption(section, "Nothing chosen yet");
 }
 
-static uint32_t platform_option(void)
-{
-    MitsuamiMenuEntry menu[] = {ui_item(1, "Disc image\xE2\x80\xA6"), ui_item(2, "Folder\xE2\x80\xA6")};
-    uint32_t section = ui_section("A platform option");
-    uint32_t row = ui_row(SP_LG);
-    ui_check(mitsuami_set_align_items(row, 2), "align");
-    uint32_t plain = ui_labelled(MITSUAMI_KIND_MENU_BUTTON, "Plain");
-    ui_set_menu(plain, menu, UI_LEN(menu));
-    uint32_t tweaked = ui_labelled(MITSUAMI_KIND_MENU_BUTTON, "Tweaked");
-    ui_set_menu(tweaked, menu, UI_LEN(menu));
-    /* GTK_ARROW_UP */
-    bool gtk = ui_gtk_set_int(tweaked, "gtk_menu_button_set_direction", 0);
-    ui_add(row, plain, tweaked, 0);
-    ui_add(section, row, 0);
-    ui_add(section, ui_caption(gtk ? "GTK: direction up opens the popover above the button, and turns its arrow." : "This port sets it on GTK only."), 0);
-    return section;
+#if defined(__APPLE__)
+static void large(MimiNode node, void* view, void* user) {
+  (void)node;
+  (void)user;
+  /* NSControlSizeLarge */
+  ((void (*)(void*, SEL, unsigned long))objc_msgSend)(
+      view, sel_registerName("setControlSize:"), 3);
+}
+#elif !defined(_WIN32) && !defined(SHOWCASE_KDE)
+/* GTK_ARROW_UP */
+static const UiGtkInt up = {"gtk_menu_button_set_direction", 0};
+#endif
+
+#if defined(SHOWCASE_KDE)
+/* `set` is the extension's setter, looked up when the page is built: a
+   tweak makes no mimi calls. */
+static void flat(MimiNode node, void* item, void* user) {
+  (void)node;
+  const PFN_mimiSetQtBoolPropertyROP* set = user;
+  ui_check((*set)(item, "flat", MIMI_TRUE), "flat");
+}
+#elif defined(_WIN32)
+/* `set` is the extension's setter, looked up when the page is built: a
+   tweak makes no mimi calls. */
+static void corner_radius(MimiNode node, void* element, void* user) {
+  (void)node;
+  const PFN_mimiSetWinUiPropertyROP* set = user;
+  ui_check((*set)(element, "CornerRadius", "16"), "CornerRadius");
+}
+#endif
+
+static void platform_option(PFN_mimiSetQtBoolPropertyROP* qt,
+                            PFN_mimiSetWinUiPropertyROP* winui, MimiNode page) {
+  (void)qt;
+  (void)winui;
+  const MimiMenuItem menu[] = {
+      MIMI_MENU_ITEM(1, "Disc image\xE2\x80\xA6"),
+      MIMI_MENU_ITEM(2, "Folder\xE2\x80\xA6"),
+  };
+  MimiNode section = ui_section(page, "A platform option");
+  MimiNode row = ui_row(section, MIMI_SPACING_LG);
+  MimiNode plain = mimiMenuButton(row, "Plain");
+  set_menu(plain, menu, UI_LEN(menu));
+  MimiNode tweaked = mimiMenuButton(row, "Tweaked");
+  set_menu(tweaked, menu, UI_LEN(menu));
+#if defined(__APPLE__)
+  const char* about =
+      ui_appkit_tweak(tweaked, large, NULL)
+          ? "AppKit: a large control size, as prominent toolbar and sheet "
+            "buttons use."
+          : "This port doesn't set it here.";
+#elif defined(_WIN32)
+  *winui =
+      (PFN_mimiSetWinUiPropertyROP)ui_proc(tweaked, "mimiSetWinUiPropertyROP");
+  const char* about = *winui && ui_winui_tweak(tweaked, corner_radius, winui)
+                          ? "WinUI: CornerRadius rounds the button into a pill."
+                          : "This port doesn't set it here.";
+#elif defined(SHOWCASE_KDE)
+  *qt = (PFN_mimiSetQtBoolPropertyROP)ui_proc(tweaked,
+                                              "mimiSetQtBoolPropertyROP");
+  const char* about =
+      *qt && ui_qt_tweak(tweaked, flat, qt)
+          ? "Qt Quick: flat draws the button without a frame until hovered."
+          : "This port doesn't set it here.";
+#else
+  const char* about =
+      ui_gtk_set_int(tweaked, &up)
+          ? "GTK: direction up opens the popover above the button, and turns "
+            "its arrow."
+          : "This port doesn't set it here.";
+#endif
+  ui_caption(section, about);
 }
 
-uint32_t page_menu_button(void)
-{
-    uint32_t page = ui_page();
-    ui_add(page, gallery(), a_machine(), git_flow(), platform_option(), 0);
-    return page;
+void page_menu_button(Showcase* app, MimiNode parent) {
+  (void)app;
+  Page* p = ui_new(sizeof *p);
+  MimiNode page = ui_page(parent, p, NULL);
+  gallery(page);
+  a_machine(p, page);
+  git_flow(p, page);
+  platform_option(&p->qt, &p->winui, page);
 }

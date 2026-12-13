@@ -4,70 +4,128 @@
      content moves up into the room the heading had.
    - The CD drive's group has padding of the app's, on top of the
      platform's margins.
-   - a raw platform setting on the last group: GTK's activatable class. */
+   - a raw platform setting on the last group: GTK's activatable class,
+     AppKit's title at the bottom, Qt Quick's flat, WinUI's square corners
+   (untested: only compiled). */
+
+#if defined(__APPLE__)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
+#if defined(SHOWCASE_KDE)
+#include <mitsuami/mitsuami_rop_qt_native.h>
+#endif
+#if defined(_WIN32)
+#include <mitsuami/mitsuami_rop_winui_native.h>
+#endif
 
 #include "pages.h"
-#include "ui.h"
 
-static const char *const titles[] = {"CD drive", "Machine", "A platform option"};
-static uint32_t groups[3];
+static const char* const titles[] = {"CD drive", "Machine",
+                                     "A platform option"};
 
-static uint32_t group(size_t index)
-{
-    groups[index] = ui_create(MITSUAMI_KIND_GROUP);
-    ui_set_text(groups[index], MITSUAMI_TEXT_PROP_TITLE, titles[index]);
-    return groups[index];
+typedef struct {
+  MimiNode groups[UI_LEN(titles)];
+#if defined(SHOWCASE_KDE)
+  /* Looked up as the page is built: a tweak can make no mimi calls. */
+  PFN_mimiSetQtBoolPropertyROP set_bool;
+#elif defined(_WIN32)
+  /* Looked up as the page is built: a tweak can make no mimi calls. */
+  PFN_mimiSetWinUiPropertyROP set_property;
+#endif
+} State;
+
+static void headings(void* user, MimiNode node,
+                     const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (!toggled) return;
+  for (size_t i = 0; i < UI_LEN(titles); i++)
+    mimiSetTitle(s->groups[i], toggled->checked ? titles[i] : "");
 }
 
-static void headings(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)user;
-    (void)node;
-    if (event->kind != MITSUAMI_EVENT_KIND_CHANGED)
-        return;
-    for (size_t i = 0; i < 3; i++)
-        ui_set_text(groups[i], MITSUAMI_TEXT_PROP_TITLE, event->flag ? titles[i] : "");
+/* The platform's own setting for the group, past mitsuami's props. It runs
+   again when they change, so it has to be idempotent. */
+#if defined(__APPLE__)
+static void tweak(MimiNode node, void* box, void* user) {
+  (void)node;
+  (void)user;
+  /* NSAtBottom */
+  ((void (*)(void*, SEL, unsigned long))objc_msgSend)(
+      box, sel_registerName("setTitlePosition:"), 5);
 }
+#elif defined(SHOWCASE_KDE)
+static void tweak(MimiNode node, void* box, void* user) {
+  (void)node;
+  PFN_mimiSetQtBoolPropertyROP set_bool = *(PFN_mimiSetQtBoolPropertyROP*)user;
+  ui_check(set_bool(box, "flat", MIMI_TRUE), "flat");
+}
+#elif defined(_WIN32)
+static void tweak(MimiNode node, void* card, void* user) {
+  (void)node;
+  PFN_mimiSetWinUiPropertyROP set_property =
+      *(PFN_mimiSetWinUiPropertyROP*)user;
+  ui_check(set_property(card, "CornerRadius", "0"), "CornerRadius");
+}
+#endif
 
-uint32_t page_group(void)
-{
-    uint32_t page = ui_column(SP_LG);
-    ui_padding(page, SP_XL);
-    uint32_t show = ui_labelled(MITSUAMI_KIND_SWITCH, "Show headings");
-    ui_set_bool(show, MITSUAMI_BOOL_PROP_CHECKED, true);
-    ui_on(show, headings, NULL);
-    uint32_t show_row = ui_row(SP_SM);
-    ui_add(show_row, show, ui_text("Show headings"), 0);
+void page_group(Showcase* app, MimiNode parent) {
+  (void)app;
+  State* s = ui_new(sizeof *s);
+  MimiNode page = ui_page(parent, s, NULL);
+  mimiSetGap(page, UI_SP(LG));
 
-    uint32_t cd = group(0);
-    ui_padding(cd, SP_SM);
-    uint32_t cd_row = ui_row(SP_MD);
-    uint32_t cd_text = ui_column(SP_NONE);
-    ui_check(mitsuami_set_grow(cd_text, 1), "grow");
-    uint32_t kind = ui_text("ISO image");
-    ui_check(mitsuami_set_color(kind, MITSUAMI_COLOR_PROP_TEXT_COLOR, 1, 0, 0, 0, 0), "colour");
-    ui_add(cd_text, ui_heading("Total Annihilation (1997)"), kind, 0);
-    ui_add(cd_row, cd_text, ui_button("Eject", NULL, NULL), 0);
-    ui_add(cd, cd_row, 0);
+  /* The switch alone: its label is its accessible name. */
+  MimiNode show = mimiSwitch(page, "Show headings", ui_on(headings, s));
+  mimiSetChecked(show, MIMI_TRUE);
 
-    uint32_t machine = group(1);
-    ui_check(mitsuami_set_gap(machine, mitsuami_spacing(SP_SM)), "gap");
-    uint32_t memory_row = ui_row(SP_MD);
-    uint32_t memory_label = ui_text("Memory (MB)");
-    ui_check(mitsuami_set_grow(memory_label, 1), "grow");
-    uint32_t memory = ui_labelled(MITSUAMI_KIND_NUMBER_INPUT, "Memory");
-    ui_check(mitsuami_set_range(memory, 16, 512, 16), "range");
-    ui_set_number(memory, MITSUAMI_NUMBER_PROP_NUMBER, 64);
-    ui_add(memory_row, memory_label, memory, 0);
-    ui_add(machine, memory_row, ui_labelled(MITSUAMI_KIND_CHECKBOX, "Start with sound"),
-           ui_labelled(MITSUAMI_KIND_CHECKBOX, "Pause in the background"), 0);
+  MimiNode cd = s->groups[0] =
+      mimiGroup(page, titles[0], .padding = mimiEdgesAll(UI_SP(SM)));
+  MimiNode cd_row = ui_row(cd, MIMI_SPACING_MD);
+  MimiNode cd_text = mimiColumn(cd_row, .grow = 1);
+  ui_heading(cd_text, "Total Annihilation (1997)");
+  MimiNode kind = mimiText(cd_text, "ISO image");
+  mimiSetTextColor(kind,
+                   mimiColorSemantic(MIMI_SEMANTIC_COLOR_SECONDARY_LABEL));
+  mimiButton(cd_row, "Eject");
 
-    uint32_t option = group(2);
-    bool gtk = ui_gtk_add_class(option, "activatable");
-    ui_add(option, ui_text(gtk ? "GTK: the activatable class highlights the card under the pointer."
-                               : "This port sets it on GTK only."),
-           0);
+  MimiNode machine = s->groups[1] =
+      mimiGroup(page, titles[1], .gap = UI_SP(SM));
+  MimiNode memory_row = ui_row(machine, MIMI_SPACING_MD);
+  mimiText(memory_row, "Memory (MB)", .grow = 1);
+  MimiNode memory = mimiNumberInput(memory_row);
+  mimiSetLabel(memory, "Memory");
+  mimiSetNumberRange(memory, 16, 512, 16);
+  mimiSetValueNumber(memory, 64);
+  mimiCheckbox(machine, "Start with sound");
+  mimiCheckbox(machine, "Pause in the background");
 
-    ui_add(page, show_row, cd, machine, option, 0);
-    return page;
+  MimiNode option = s->groups[2] = mimiGroup(page, titles[2]);
+#if defined(__APPLE__)
+  const char* about =
+      ui_appkit_tweak(option, tweak, NULL)
+          ? "AppKit: titlePosition puts the heading at the bottom of the box."
+          : "This port doesn't set it here.";
+#elif defined(_WIN32)
+  s->set_property =
+      (PFN_mimiSetWinUiPropertyROP)ui_proc(option, "mimiSetWinUiPropertyROP");
+  const char* about =
+      s->set_property && ui_winui_tweak(option, tweak, &s->set_property)
+          ? "WinUI: CornerRadius squares the card's corners."
+          : "This port doesn't set it here.";
+#elif defined(SHOWCASE_KDE)
+  s->set_bool =
+      (PFN_mimiSetQtBoolPropertyROP)ui_proc(option, "mimiSetQtBoolPropertyROP");
+  const char* about = s->set_bool && ui_qt_tweak(option, tweak, &s->set_bool)
+                          ? "Qt Quick: flat draws the group box without its "
+                            "frame."
+                          : "This port doesn't set it here.";
+#else
+  const char* about = ui_gtk_add_class(option, "activatable")
+                          ? "GTK: the activatable class highlights the card "
+                            "under the pointer."
+                          : "This port doesn't set it here.";
+#endif
+  mimiText(option, about);
 }

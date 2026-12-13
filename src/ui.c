@@ -1,6 +1,9 @@
 #include "ui.h"
 
-#include <stdarg.h>
+#include <mitsuami/mitsuami_rop_appkit_native.h>
+#include <mitsuami/mitsuami_rop_gtk_native.h>
+#include <mitsuami/mitsuami_rop_qt_native.h>
+#include <mitsuami/mitsuami_rop_winui_native.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,432 +12,362 @@
 #include <dlfcn.h>
 #endif
 
-void ui_check(bool ok, const char *what)
-{
-    if (ok)
+void ui_message(MimiDebugMessageSeverityFlags severity,
+                const MimiDebugMessengerCallbackData* data, void* userData) {
+  (void)userData;
+  if (data->nodeName)
+    fprintf(stderr, "showcase: %s: %s (%s)\n", data->functionName,
+            data->message, data->nodeName);
+  else
+    fprintf(stderr, "showcase: %s: %s\n", data->functionName, data->message);
+  if (severity & MIMI_DEBUG_MESSAGE_SEVERITY_ERROR_BIT) abort();
+}
+
+void ui_check(MimiResult result, const char* what) {
+  if (MIMI_SUCCEEDED(result)) return;
+  char name[MIMI_MAX_RESULT_STRING_SIZE];
+  mimiResultToString(result, name);
+  fprintf(stderr, "showcase: %s: %s\n", what, name);
+  abort();
+}
+
+void* ui_new(size_t size) {
+  void* memory = calloc(1, size ? size : 1);
+  if (!memory) abort();
+  return memory;
+}
+
+MimiInstance ui_instance(MimiNode node) {
+  MimiInstance instance = MIMI_NULL_HANDLE;
+  ui_check(mimiGetNodeInstance(node, &instance), "instance");
+  return instance;
+}
+
+MimiNode ui_window(MimiNode node) {
+  for (;;) {
+    MimiNode parent = MIMI_NULL_HANDLE;
+    ui_check(mimiGetParent(node, &parent), "parent");
+    if (parent == MIMI_NULL_HANDLE) return node;
+    node = parent;
+  }
+}
+
+bool ui_alive(MimiNode node) {
+  return node != MIMI_NULL_HANDLE && mimiIsNodeValid(node);
+}
+
+typedef struct {
+  UiHandler handler;
+  void* user;
+  /* What it's for, when it isn't a node's: it's heard only while this is
+     there. */
+  MimiNode owner;
+  /* A one-shot timer's: let go once it fires. */
+  bool once;
+  /* A page's: `user` is freed with the node. */
+  bool owns_user;
+} UiOn;
+
+static UiOn* on_new(MimiNode owner, UiHandler handler, void* user) {
+  UiOn* on = ui_new(sizeof *on);
+  on->handler = handler;
+  on->user = user;
+  on->owner = owner;
+  return on;
+}
+
+void* ui_on(UiHandler handler, void* user) {
+  return on_new(MIMI_NULL_HANDLE, handler, user);
+}
+
+void* ui_user(void* on) { return on ? ((UiOn*)on)->user : NULL; }
+
+static void call(UiOn* on, MimiNode node,
+                 const MimiEventDataBaseHeader* event) {
+  if (!on || !on->handler) return;
+  if (on->owner != MIMI_NULL_HANDLE && !ui_alive(on->owner)) return;
+  on->handler(on->user, node, event);
+}
+
+static void forget(UiOn* on) {
+  if (on && on->owns_user) free(on->user);
+  free(on);
+}
+
+void ui_dispatch(const MimiEventDataBaseHeader* event, void* userData) {
+  MimiEventDataNodeHeader node;
+  MimiEventDataRequestHeader request;
+  switch (event->type) {
+    case MIMI_TYPE_EVENT_DATA_NODE_DESTROYED: {
+      const MimiEventDataNodeDestroyed* gone = mimiEventAsNodeDestroyed(event);
+      call(gone->nodeUserData, gone->node, event);
+      forget(gone->nodeUserData);
+      return;
+    }
+    case MIMI_TYPE_EVENT_DATA_TIMER_FIRED: {
+      const MimiEventDataTimerFired* fired = mimiEventAsTimerFired(event);
+      UiOn* on = fired->userData;
+      if (!on) return;
+      if (!on->once && ui_alive(on->owner)) {
+        /* Its handler may stop it, and free `on`. */
+        call(on, MIMI_NULL_HANDLE, event);
         return;
-    const uint8_t *error;
-    size_t len = mitsuami_last_error(&error);
-    fprintf(stderr, "showcase: %s: %.*s\n", what, (int)len, (const char *)error);
-    abort();
-}
-
-uint32_t ui_node(uint32_t id, const char *what)
-{
-    ui_check(id != 0, what);
-    return id;
-}
-
-uint32_t ui_create(uint32_t kind)
-{
-    return ui_node(mitsuami_create(kind), "create");
-}
-
-uint32_t ui_column(unsigned gap)
-{
-    uint32_t id = ui_create(MITSUAMI_KIND_CONTAINER);
-    ui_check(mitsuami_set_gap(id, mitsuami_spacing(gap)), "gap");
-    return id;
-}
-
-uint32_t ui_row(unsigned gap)
-{
-    uint32_t id = ui_column(gap);
-    ui_check(mitsuami_set_direction(id, true), "direction");
-    ui_check(mitsuami_set_align_items(id, 3), "align");
-    return id;
-}
-
-static uint32_t grid(const MitsuamiTrack *tracks, size_t count, unsigned column_gap, unsigned row_gap)
-{
-    uint32_t id = ui_create(MITSUAMI_KIND_CONTAINER);
-    ui_check(mitsuami_set_grid_columns(id, tracks, count), "grid columns");
-    ui_check(mitsuami_set_gaps(id, mitsuami_spacing(row_gap), mitsuami_spacing(column_gap)), "gaps");
-    ui_check(mitsuami_set_align_items(id, 3), "align");
-    return id;
-}
-
-uint32_t ui_grid(size_t count, unsigned column_gap, unsigned row_gap)
-{
-    MitsuamiTrack tracks[16];
-    if (count > UI_LEN(tracks))
-        count = UI_LEN(tracks);
-    for (size_t i = 0; i < count; i++)
-        tracks[i] = mitsuami_track(mitsuami_max_content());
-    return grid(tracks, count, column_gap, row_gap);
-}
-
-uint32_t ui_form(void)
-{
-    MitsuamiTrack tracks[] = {mitsuami_track(mitsuami_max_content()), mitsuami_track(mitsuami_fr(1))};
-    return grid(tracks, 2, SP_MD, SP_SM);
-}
-
-void ui_add(uint32_t parent, ...)
-{
-    va_list args;
-    va_start(args, parent);
-    for (uint32_t child = va_arg(args, uint32_t); child != 0; child = va_arg(args, uint32_t))
-        ui_check(mitsuami_append_child(parent, child), "append");
-    va_end(args);
-}
-
-void ui_padding(uint32_t id, unsigned token)
-{
-    MitsuamiLength p = mitsuami_spacing(token);
-    ui_check(mitsuami_set_padding(id, p, p, p, p), "padding");
-}
-
-void ui_set_text(uint32_t id, uint32_t prop, const char *text)
-{
-    ui_check(mitsuami_set_text_c(id, prop, text), "text");
-}
-
-void ui_set_bool(uint32_t id, uint32_t prop, bool value)
-{
-    ui_check(mitsuami_set_bool(id, prop, value), "bool");
-}
-
-void ui_set_enum(uint32_t id, uint32_t prop, uint32_t value)
-{
-    ui_check(mitsuami_set_enum(id, prop, value), "enum");
-}
-
-void ui_set_number(uint32_t id, uint32_t prop, double value)
-{
-    ui_check(mitsuami_set_number(id, prop, value), "number");
-}
-
-void ui_set_index(uint32_t id, ptrdiff_t index)
-{
-    ui_check(mitsuami_set_index(id, MITSUAMI_INDEX_PROP_SELECTED_INDEX, index), "index");
-}
-
-void ui_set_strings(uint32_t id, uint32_t prop, const char *const *values, size_t count)
-{
-    MitsuamiStr strs[32];
-    if (count > UI_LEN(strs))
-        count = UI_LEN(strs);
-    for (size_t i = 0; i < count; i++)
-        strs[i] = mitsuami_str(values[i]);
-    ui_check(mitsuami_set_strings(id, prop, strs, count), "strings");
-}
-
-void ui_on(uint32_t id, ui_handler handler, void *user)
-{
-    ui_check(mitsuami_on_event(id, handler, user), "on_event");
-}
-
-uint32_t ui_text(const char *text)
-{
-    uint32_t id = ui_create(MITSUAMI_KIND_TEXT);
-    ui_set_text(id, MITSUAMI_TEXT_PROP_TEXT, text);
-    return id;
-}
-
-uint32_t ui_styled(const char *text, uint32_t style)
-{
-    uint32_t id = ui_text(text);
-    ui_set_enum(id, MITSUAMI_ENUM_PROP_TEXT_STYLE, style);
-    return id;
-}
-
-uint32_t ui_heading(const char *text)
-{
-    return ui_styled(text, 2);
-}
-
-uint32_t ui_caption(const char *text)
-{
-    return ui_styled(text, 5);
-}
-
-uint32_t ui_labelled(uint32_t kind, const char *label)
-{
-    uint32_t id = ui_create(kind);
-    ui_set_text(id, MITSUAMI_TEXT_PROP_LABEL, label);
-    return id;
-}
-
-uint32_t ui_button(const char *label, ui_handler click, void *user)
-{
-    uint32_t id = ui_labelled(MITSUAMI_KIND_BUTTON, label);
-    if (click)
-        ui_on(id, click, user);
-    return id;
-}
-
-uint32_t ui_select(const char *label, const char *const *options, size_t count, size_t chosen)
-{
-    uint32_t id = ui_labelled(MITSUAMI_KIND_SELECT, label);
-    ui_set_strings(id, MITSUAMI_STRINGS_PROP_OPTIONS, options, count);
-    ui_set_index(id, (ptrdiff_t)chosen);
-    return id;
-}
-
-MitsuamiMenuEntry ui_item_with(uint32_t id, const char *title, bool enabled, uint32_t check)
-{
-    MitsuamiMenuEntry entry;
-    memset(&entry, 0, sizeof entry);
-    entry.kind = 0;
-    entry.id = id;
-    entry.title = mitsuami_str(title);
-    entry.enabled = enabled;
-    entry.check = check;
-    return entry;
-}
-
-MitsuamiMenuEntry ui_item(uint32_t id, const char *title)
-{
-    return ui_item_with(id, title, true, 0);
-}
-
-MitsuamiMenuEntry ui_separator(void)
-{
-    MitsuamiMenuEntry entry = ui_item(0, "");
-    entry.kind = 1;
-    return entry;
-}
-
-MitsuamiMenuEntry ui_submenu(const char *title)
-{
-    MitsuamiMenuEntry entry = ui_item(0, title);
-    entry.kind = 2;
-    return entry;
-}
-
-MitsuamiMenuEntry ui_submenu_end(void)
-{
-    MitsuamiMenuEntry entry = ui_item(0, "");
-    entry.kind = 3;
-    return entry;
-}
-
-void ui_set_menu(uint32_t id, const MitsuamiMenuEntry *entries, size_t count)
-{
-    ui_check(mitsuami_set_menu(id, entries, count), "menu");
-}
-
-static uint32_t list_build_row(void *user, uint32_t list, const uint8_t *key, size_t len)
-{
-    const UiList *spec = user;
-    char buf[256];
-    size_t n = len < sizeof buf - 1 ? len : sizeof buf - 1;
-    memcpy(buf, key, n);
-    buf[n] = '\0';
-    return spec->build_row ? spec->build_row(spec->user, list, buf) : 0;
-}
-
-static void list_release_row(void *user, uint32_t list, uint32_t row)
-{
-    (void)user;
-    (void)list;
-    (void)row;
-}
-
-static void list_selection_changed(void *user, uint32_t list)
-{
-    const UiList *spec = user;
-    if (spec->selection_changed)
-        spec->selection_changed(spec->user, list);
-}
-
-static void list_activated(void *user, uint32_t list, const uint8_t *key, size_t len)
-{
-    const UiList *spec = user;
-    char buf[256];
-    size_t n = len < sizeof buf - 1 ? len : sizeof buf - 1;
-    memcpy(buf, key, n);
-    buf[n] = '\0';
-    if (spec->activated)
-        spec->activated(spec->user, list, buf);
-}
-
-static void list_moved(void *user, uint32_t list, const MitsuamiStr *keys, size_t count, uint32_t to,
-                       const uint8_t *to_key, size_t to_len)
-{
-    (void)user;
-    (void)list;
-    (void)keys;
-    (void)count;
-    (void)to;
-    (void)to_key;
-    (void)to_len;
-}
-
-/* The keys as C strings, for the page's `moved`. */
-static void moving_list_moved(void *user, uint32_t list, const MitsuamiStr *keys, size_t count, uint32_t to,
-                              const uint8_t *to_key, size_t to_len)
-{
-    const UiMovingList *spec = user;
-    static char buf[64][256];
-    const char *names[64];
-    if (count > 64)
-        count = 64;
-    for (size_t i = 0; i < count; i++) {
-        snprintf(buf[i], sizeof buf[i], "%.*s", (int)keys[i].len, (const char *)keys[i].ptr);
-        names[i] = buf[i];
+      }
+      /* Let go first: a handler stopping it then finds it stopped. */
+      mimiDestroyTimer(fired->timer);
+      call(on, MIMI_NULL_HANDLE, event);
+      forget(on);
+      return;
     }
-    char target[256];
-    snprintf(target, sizeof target, "%.*s", (int)to_len, (const char *)to_key);
-    if (spec->moved)
-        spec->moved(spec->list.user, list, names, count, to, target);
-}
-
-uint32_t ui_list(const UiList *spec)
-{
-    MitsuamiListCallbacks callbacks;
-    memset(&callbacks, 0, sizeof callbacks);
-    callbacks.build_row = list_build_row;
-    callbacks.release_row = list_release_row;
-    callbacks.selection_changed = list_selection_changed;
-    callbacks.activated = list_activated;
-    callbacks.moved = list_moved;
-    callbacks.user = (void *)spec;
-    return ui_node(mitsuami_create_list(callbacks), "list");
-}
-
-uint32_t ui_moving_list(const UiMovingList *spec)
-{
-    MitsuamiListCallbacks callbacks;
-    memset(&callbacks, 0, sizeof callbacks);
-    callbacks.build_row = list_build_row;
-    callbacks.release_row = list_release_row;
-    callbacks.selection_changed = list_selection_changed;
-    callbacks.activated = list_activated;
-    callbacks.moved = moving_list_moved;
-    callbacks.moves = spec->moves;
-    callbacks.still = 1;
-    /* The list's own callbacks read the UiList it starts with. */
-    callbacks.user = (void *)spec;
-    return ui_node(mitsuami_create_list(callbacks), "list");
-}
-
-void ui_list_set_keys(uint32_t list, const char *const *keys, size_t count)
-{
-    MitsuamiStr strs[256];
-    if (count > UI_LEN(strs))
-        count = UI_LEN(strs);
-    for (size_t i = 0; i < count; i++)
-        strs[i] = mitsuami_str(keys[i]);
-    ui_check(mitsuami_list_set_keys(list, strs, count), "list keys");
-}
-
-size_t ui_list_selected(uint32_t list, char *buf, size_t size, const char **out, size_t max)
-{
-    size_t count = mitsuami_list_selected_count(list), n = 0, used = 0;
-    for (size_t i = 0; i < count && n < max; i++) {
-        const uint8_t *key;
-        size_t len = mitsuami_list_selected_key(list, i, &key);
-        if (used + len + 1 > size)
-            break;
-        memcpy(buf + used, key, len);
-        buf[used + len] = '\0';
-        out[n++] = buf + used;
-        used += len + 1;
+    case MIMI_TYPE_EVENT_DATA_POSTED: {
+      UiOn* on = mimiEventAsPosted(event)->userData;
+      call(on, MIMI_NULL_HANDLE, event);
+      forget(on);
+      return;
     }
-    return n;
+    default:
+      break;
+  }
+  if (mimiGetEventRequest(event, &request) == MIMI_SUCCESS &&
+      request.request != MIMI_NULL_HANDLE) {
+    call(request.userData, MIMI_NULL_HANDLE, event);
+    forget(request.userData);
+    return;
+  }
+  if (mimiGetEventNode(event, &node) == MIMI_SUCCESS &&
+      node.node != MIMI_NULL_HANDLE) {
+    /* What a node sent before it was destroyed may come after: its
+       handler hears nothing more but its NODE_DESTROYED. */
+    if (ui_alive(node.node)) call(node.nodeUserData, node.node, event);
+    return;
+  }
+  call(userData, MIMI_NULL_HANDLE, event);
 }
 
-size_t ui_split(char *text, const char **out, size_t max)
-{
-    size_t n = 0;
-    for (char *part = text; part && n < max;) {
-        char *comma = strchr(part, ',');
-        if (comma)
-            *comma = '\0';
-        while (*part == ' ')
-            part++;
-        char *end = part + strlen(part);
-        while (end > part && end[-1] == ' ')
-            *--end = '\0';
-        if (*part)
-            out[n++] = part;
-        part = comma ? comma + 1 : NULL;
+void* ui_request(MimiNode owner, UiHandler handler, void* user) {
+  return on_new(owner, handler, user);
+}
+
+void ui_post(MimiNode owner, UiHandler handler, void* user) {
+  UiOn* on = on_new(owner, handler, user);
+  MimiResult result = mimiPostEvent(ui_instance(owner), on);
+  if (MIMI_FAILED(result)) free(on);
+  ui_check(result, "post");
+}
+
+UiTimer ui_timer(MimiNode owner, uint32_t ms, bool repeat, UiHandler handler,
+                 void* user) {
+  UiOn* on = on_new(owner, handler, user);
+  on->once = !repeat;
+  UiTimer timer = {MIMI_NULL_HANDLE, on};
+  timer.timer = mimiTimer(ui_instance(owner), ms,
+                          .flags = repeat ? MIMI_TIMER_CREATE_REPEAT_BIT : 0,
+                          .userData = on);
+  /* The messenger has said why, and stopped the showcase. */
+  if (timer.timer == MIMI_NULL_HANDLE) abort();
+  return timer;
+}
+
+void ui_timer_stop(UiTimer* timer) {
+  if (!timer || timer->timer == MIMI_NULL_HANDLE) return;
+  /* A one-shot timer that has fired let go of its UiOn as it fired; its
+     handle no longer names it, and stopping it fails. */
+  if (MIMI_SUCCEEDED(mimiDestroyTimer(timer->timer))) forget(timer->on);
+  timer->timer = MIMI_NULL_HANDLE;
+  timer->on = NULL;
+}
+
+MimiNode ui_page(MimiNode parent, void* state, UiHandler gone) {
+  UiOn* on = on_new(MIMI_NULL_HANDLE, gone, state);
+  on->owns_user = true;
+  return mimiColumn(parent, on, .gap = UI_SP(XL),
+                    .padding = mimiEdgesAll(UI_SP(XL)));
+}
+
+MimiNode ui_section(MimiNode page, const char* title) {
+  MimiNode section = ui_column(page, MIMI_SPACING_MD);
+  ui_heading(section, title);
+  return section;
+}
+
+MimiNode ui_column(MimiNode parent, MimiSpacing gap) {
+  return mimiColumn(parent, .gap = mimiLengthSpacing(gap));
+}
+
+MimiNode ui_row(MimiNode parent, MimiSpacing gap) {
+  return mimiRow(parent, .gap = mimiLengthSpacing(gap),
+                 .alignItems = MIMI_ALIGN_CENTER);
+}
+
+static const MimiLength max_content = {MIMI_LENGTH_UNIT_MAX_CONTENT, 0};
+
+static MimiNode grid(MimiNode parent, const MimiTrack* tracks, uint32_t count,
+                     MimiSpacing column_gap, MimiSpacing row_gap) {
+  return mimiContainer(parent, .gridColumnCount = count, .gridColumns = tracks,
+                       .rowGap = mimiLengthSpacing(row_gap),
+                       .columnGap = mimiLengthSpacing(column_gap),
+                       .alignItems = MIMI_ALIGN_CENTER);
+}
+
+MimiNode ui_grid(MimiNode parent, uint32_t count, MimiSpacing column_gap,
+                 MimiSpacing row_gap) {
+  MimiTrack tracks[16];
+  if (count > UI_LEN(tracks)) count = UI_LEN(tracks);
+  for (uint32_t i = 0; i < count; i++) {
+    tracks[i].min = max_content;
+    tracks[i].max = max_content;
+  }
+  return grid(parent, tracks, count, column_gap, row_gap);
+}
+
+MimiNode ui_form(MimiNode parent) {
+  MimiTrack tracks[2];
+  tracks[0].min = max_content;
+  tracks[0].max = max_content;
+  tracks[1].min = mimiLengthFr(1);
+  tracks[1].max = mimiLengthFr(1);
+  return grid(parent, tracks, 2, MIMI_SPACING_MD, MIMI_SPACING_SM);
+}
+
+MimiNode ui_heading(MimiNode parent, const char* text) {
+  MimiNode node = mimiText(parent, text);
+  mimiSetTextStyle(node, MIMI_TEXT_STYLE_HEADLINE);
+  return node;
+}
+
+MimiNode ui_caption(MimiNode parent, const char* text) {
+  MimiNode node = mimiText(parent, text);
+  mimiSetTextStyle(node, MIMI_TEXT_STYLE_CAPTION);
+  return node;
+}
+
+/* The length of the Unicode White_Space character at `s`, or 0, as
+   Rust's char::is_whitespace has them. */
+static size_t space_at(const char* s) {
+  const unsigned char* u = (const unsigned char*)s;
+  if (*u == ' ' || (*u >= '\t' && *u <= '\r')) return 1;
+  if (u[0] == 0xC2 && (u[1] == 0x85 || u[1] == 0xA0)) return 2;
+  if (u[0] == 0xE1 && u[1] == 0x9A && u[2] == 0x80) return 3;
+  if (u[0] == 0xE2 && u[1] == 0x80 &&
+      ((u[2] >= 0x80 && u[2] <= 0x8A) || u[2] == 0xA8 || u[2] == 0xA9 ||
+       u[2] == 0xAF))
+    return 3;
+  if (u[0] == 0xE2 && u[1] == 0x81 && u[2] == 0x9F) return 3;
+  if (u[0] == 0xE3 && u[1] == 0x80 && u[2] == 0x80) return 3;
+  return 0;
+}
+
+char* ui_trim(char* text) {
+  for (size_t n; (n = space_at(text)) != 0;) text += n;
+  char* end = text;
+  for (char* p = text; *p;) {
+    size_t n = space_at(p);
+    if (n) {
+      p += n;
+    } else {
+      p++;
+      while (((unsigned char)*p & 0xC0) == 0x80) p++;
+      end = p;
     }
-    return n;
+  }
+  *end = '\0';
+  return text;
 }
 
-const char *ui_event_text(const MitsuamiEvent *event, char *buf, size_t size)
-{
-    size_t n = event->text_len < size - 1 ? event->text_len : size - 1;
-    if (n)
-        memcpy(buf, event->text, n);
-    buf[n] = '\0';
-    return buf;
+size_t ui_split(char* text, const char** out, size_t max) {
+  size_t n = 0;
+  for (char* part = text; part && n < max;) {
+    char* comma = strchr(part, ',');
+    if (comma) *comma = '\0';
+    part = ui_trim(part);
+    if (*part) out[n++] = part;
+    part = comma ? comma + 1 : NULL;
+  }
+  return n;
 }
 
-uint32_t ui_page(void)
-{
-    uint32_t id = ui_column(SP_XL);
-    ui_padding(id, SP_XL);
-    return id;
-}
-
-uint32_t ui_section(const char *title)
-{
-    uint32_t id = ui_column(SP_MD);
-    ui_add(id, ui_heading(title), 0);
-    return id;
-}
-
-/* GTK's function `name`, or NULL without GTK. */
-void *ui_gtk_function(const char *name)
-{
-#if defined(__unix__) && !defined(__APPLE__)
-    static void *process;
-    if (!process)
-        process = dlopen(NULL, RTLD_LAZY);
-    return process ? dlsym(process, name) : NULL;
-#else
-    (void)name;
+PFN_mimiVoidFunction ui_proc(MimiNode node, const char* name) {
+  PFN_mimiVoidFunction function = NULL;
+  if (MIMI_FAILED(mimiGetInstanceProcAddr(ui_instance(node), name, &function)))
     return NULL;
+  return function;
+}
+
+void* ui_gtk_function(const char* name) {
+#if defined(__unix__) && !defined(__APPLE__)
+  /* The process's own handle: its symbols stay as long as the process. */
+  void* process = dlopen(NULL, RTLD_LAZY);
+  if (!process) return NULL;
+  void* function = dlsym(process, name);
+  dlclose(process);
+  return function;
+#else
+  (void)name;
+  return NULL;
 #endif
 }
 
-static void add_class(void *user, void *widget)
-{
-    void (*add)(void *, const char *);
-    *(void **)&add = ui_gtk_function("gtk_widget_add_css_class");
-    if (add)
-        add(widget, user);
+bool ui_gtk_tweak(MimiNode node,
+                  void (*tweak)(MimiNode node, void* widget, void* user),
+                  void* user) {
+  PFN_mimiSetGtkTweakROP set =
+      (PFN_mimiSetGtkTweakROP)ui_proc(node, "mimiSetGtkTweakROP");
+  if (!set || !ui_gtk_function("gtk_widget_get_type")) return false;
+  ui_check(set(node, tweak, user), "native tweak");
+  return true;
 }
 
-bool ui_gtk_add_class(uint32_t id, const char *css_class)
-{
-    if (!ui_gtk_function("gtk_widget_add_css_class"))
-        return false;
-    ui_check(mitsuami_set_native_tweak(id, add_class, (void *)css_class), "native tweak");
-    return true;
+bool ui_appkit_tweak(MimiNode node,
+                     void (*tweak)(MimiNode node, void* native, void* user),
+                     void* user) {
+  PFN_mimiSetAppKitTweakROP set =
+      (PFN_mimiSetAppKitTweakROP)ui_proc(node, "mimiSetAppKitTweakROP");
+  if (!set) return false;
+  ui_check(set(node, tweak, user), "native tweak");
+  return true;
 }
 
-/* The setters pages use: a page made again finds its own. */
-static struct setter {
-    void (*set)(void *, int);
-    int value;
-} setters[16];
-
-static void set_enum(void *user, void *widget)
-{
-    const struct setter *setter = user;
-    setter->set(widget, setter->value);
+bool ui_qt_tweak(MimiNode node,
+                 void (*tweak)(MimiNode node, void* native, void* user),
+                 void* user) {
+  PFN_mimiSetQtTweakROP set =
+      (PFN_mimiSetQtTweakROP)ui_proc(node, "mimiSetQtTweakROP");
+  if (!set) return false;
+  ui_check(set(node, tweak, user), "native tweak");
+  return true;
 }
 
-bool ui_gtk_set_int(uint32_t id, const char *function, int value)
-{
-    void (*set)(void *, int);
-    *(void **)&set = ui_gtk_function(function);
-    if (!set)
-        return false;
-    size_t i = 0;
-    while (i < UI_LEN(setters) && setters[i].set && !(setters[i].set == set && setters[i].value == value))
-        i++;
-    if (i == UI_LEN(setters)) {
-        fprintf(stderr, "showcase: more than %zu GTK setters\n", UI_LEN(setters));
-        abort();
-    }
-    setters[i].set = set;
-    setters[i].value = value;
-    ui_check(mitsuami_set_native_tweak(id, set_enum, &setters[i]), "native tweak");
-    return true;
+bool ui_winui_tweak(MimiNode node,
+                    void (*tweak)(MimiNode node, void* native, void* user),
+                    void* user) {
+  PFN_mimiSetWinUiTweakROP set =
+      (PFN_mimiSetWinUiTweakROP)ui_proc(node, "mimiSetWinUiTweakROP");
+  if (!set) return false;
+  ui_check(set(node, tweak, user), "native tweak");
+  return true;
+}
+
+static void add_class(MimiNode node, void* widget, void* user) {
+  (void)node;
+  void (*add)(void*, const char*);
+  *(void**)&add = ui_gtk_function("gtk_widget_add_css_class");
+  if (add) add(widget, user);
+}
+
+bool ui_gtk_add_class(MimiNode node, const char* css_class) {
+  if (!ui_gtk_function("gtk_widget_add_css_class")) return false;
+  return ui_gtk_tweak(node, add_class, (void*)css_class);
+}
+
+static void set_int(MimiNode node, void* widget, void* user) {
+  (void)node;
+  const UiGtkInt* set = user;
+  void (*function)(void*, int);
+  *(void**)&function = ui_gtk_function(set->function);
+  if (function) function(widget, set->value);
+}
+
+bool ui_gtk_set_int(MimiNode node, const UiGtkInt* set) {
+  if (!ui_gtk_function(set->function)) return false;
+  return ui_gtk_tweak(node, set_int, (void*)set);
 }

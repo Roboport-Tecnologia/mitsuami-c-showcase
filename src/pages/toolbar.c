@@ -7,120 +7,148 @@
    The items are the showcase window's, so they go when the page is left. */
 
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "pages.h"
-#include "ui.h"
 
-static const char long_status[] = "Couldn't start the player: /Applications/2ksbox.app/Contents/MacOS/player exited "
-                                  "with status 1 before its window opened.";
+static const char long_status[] =
+    "Couldn't start the player: /Applications/2ksbox.app/Contents/MacOS/"
+    "player exited with status 1 before its window opened.";
 
-static struct {
-    bool busy;
-    unsigned machines;
-    char status[256];
-    uint32_t items[3], status_text, machines_text, toggle;
-} bar;
+typedef struct {
+  Showcase* app;
+  /* The window's going: its items go with it. */
+  MimiBool32 window_closing;
+  MimiBool32 busy;
+  unsigned machines;
+  /* The download's item, while it runs; the status's; the button's. */
+  MimiNode download, status, button;
+  MimiNode status_text, machines_text, toggle;
+} State;
 
-static void show_machines(void)
-{
-    char text[32];
-    if (bar.machines == 0)
-        snprintf(text, sizeof text, "No machines yet.");
-    else if (bar.machines == 1)
-        snprintf(text, sizeof text, "1 machine.");
-    else
-        snprintf(text, sizeof text, "%u machines.", bar.machines);
-    ui_set_text(bar.machines_text, MITSUAMI_TEXT_PROP_TEXT, text);
+static void show_machines(State* s) {
+  if (s->machines == 0)
+    mimiSetText(s->machines_text, "No machines yet.");
+  else if (s->machines == 1)
+    mimiSetText(s->machines_text, "1 machine.");
+  else
+    mimiSetTextf(s->machines_text, MIMI_TEXT_PROPERTY_TEXT, "%u machines.",
+                 s->machines);
 }
 
-static void set_status(const char *text)
-{
-    /* Copying the buffer onto itself is undefined (glibc empties it). */
-    if (text != bar.status)
-        snprintf(bar.status, sizeof bar.status, "%s", text);
-    ui_set_text(bar.status_text, MITSUAMI_TEXT_PROP_TEXT, text);
-    ui_set_text(bar.status_text, MITSUAMI_TEXT_PROP_TOOLTIP, text);
+static void set_status(State* s, const char* text) {
+  mimiSetText(s->status_text, text);
+  mimiSetTooltip(s->status_text, text);
 }
 
-static uint32_t item(uint32_t content)
-{
-    uint32_t id = ui_create(MITSUAMI_KIND_TOOLBAR_ITEM);
-    ui_add(id, content, 0);
-    ui_add(showcase_window(), id, 0);
-    return id;
+static void remove_item(MimiNode* item) {
+  mimiDestroyNode(*item);
+  *item = MIMI_NULL_HANDLE;
 }
 
-static void remove_items(void)
-{
-    for (size_t i = 0; i < UI_LEN(bar.items); i++)
-        if (bar.items[i]) {
-            mitsuami_destroy(bar.items[i]);
-            bar.items[i] = 0;
-        }
+static void new_machine(void* user, MimiNode node,
+                        const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  if (!mimiEventAsClicked(event)) return;
+  s->machines++;
+  show_machines(s);
 }
 
-enum { NEW_MACHINE, DOWNLOAD, LONG, SHORT };
-
-static void bar_event(void *user, uint32_t node, const MitsuamiEvent *event);
-
-/* The items, in order: made again as the download's comes and goes, as
-   items go after those already in the bar. */
-static void show_items(void)
-{
-    remove_items();
-    if (bar.busy) {
-        uint32_t row = ui_row(SP_SM);
-        ui_add(row, ui_labelled(MITSUAMI_KIND_SPINNER, "Downloading presets"),
-               ui_text("Downloading presets\xE2\x80\xA6 12 MB"), 0);
-        bar.items[0] = item(row);
-    }
-    bar.status_text = ui_text("");
-    ui_set_number(bar.status_text, MITSUAMI_NUMBER_PROP_MAX_LINES, 1);
-    ui_check(mitsuami_set_max_size(bar.status_text, mitsuami_px(320), mitsuami_auto()), "max size");
-    set_status(bar.status);
-    bar.items[1] = item(bar.status_text);
-    bar.items[2] = item(ui_button("New machine", bar_event, (void *)NEW_MACHINE));
+/* Where `item` is among the window's children. */
+static uint32_t index_of(MimiNode window, MimiNode item) {
+  uint32_t count = 0, index = 0;
+  MimiNode* children = mimiEnumerateChildrenAlloc(window, &count);
+  if (!children) {
+    fputs("showcase: can't list the window's children\n", stderr);
+    abort();
+  }
+  while (index < count && children[index] != item) index++;
+  free(children);
+  return index;
 }
 
-static void bar_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    if (event->kind != MITSUAMI_EVENT_KIND_CLICK)
-        return;
-    switch ((uintptr_t)user) {
-    case NEW_MACHINE:
-        bar.machines++;
-        show_machines();
-        break;
-    case DOWNLOAD:
-        bar.busy = !bar.busy;
-        ui_set_text(bar.toggle, MITSUAMI_TEXT_PROP_LABEL, bar.busy ? "Stop the download" : "Start a download");
-        show_items();
-        break;
-    case LONG:
-        set_status(long_status);
-        break;
-    case SHORT:
-        set_status("Ready");
-        break;
-    }
+/* The download's item, before the status's, as it comes. */
+static void show_download(State* s) {
+  MimiNode window = showcase_window(s->app);
+  if (!s->busy) {
+    remove_item(&s->download);
+    return;
+  }
+  s->download = mimiToolbarItem(window);
+  MimiNode row = ui_row(s->download, MIMI_SPACING_SM);
+  MimiNode spinner = mimiSpinner(row);
+  mimiSetLabel(spinner, "Downloading presets");
+  mimiSetRunning(spinner, MIMI_TRUE);
+  mimiText(row, "Downloading presets\xE2\x80\xA6 12 MB");
+  ui_check(mimiInsertChild(window, s->download, index_of(window, s->status)),
+           "place the download's item");
 }
 
-uint32_t page_toolbar(void)
-{
-    bar.busy = false;
-    bar.machines = 0;
-    snprintf(bar.status, sizeof bar.status, "Ready");
-    showcase_on_leave(remove_items);
-    show_items();
-    uint32_t page = ui_column(SP_LG);
-    ui_padding(page, SP_XL);
-    bar.machines_text = ui_text("");
-    show_machines();
-    uint32_t buttons = ui_row(SP_MD);
-    bar.toggle = ui_button("Start a download", bar_event, (void *)DOWNLOAD);
-    ui_add(buttons, bar.toggle, ui_button("Long status", bar_event, (void *)LONG),
-           ui_button("Short status", bar_event, (void *)SHORT), 0);
-    ui_add(page, bar.machines_text, buttons, 0);
-    return page;
+/* The status and the button, in the window's toolbar. */
+static void show_items(State* s) {
+  MimiNode window = showcase_window(s->app);
+  s->status = mimiToolbarItem(window);
+  s->status_text = mimiText(s->status, "", .maxWidth = UI_PT(320));
+  mimiSetMaxLines(s->status_text, 1);
+  set_status(s, "Ready");
+  s->button = mimiToolbarItem(window);
+  mimiButton(s->button, "New machine", ui_on(new_machine, s));
+}
+
+static void download_clicked(void* user, MimiNode node,
+                             const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  if (!mimiEventAsClicked(event)) return;
+  s->busy = !s->busy;
+  mimiSetLabel(s->toggle, s->busy ? "Stop the download" : "Start a download");
+  show_download(s);
+}
+
+static void long_clicked(void* user, MimiNode node,
+                         const MimiEventDataBaseHeader* event) {
+  (void)node;
+  if (mimiEventAsClicked(event)) set_status(user, long_status);
+}
+
+static void short_clicked(void* user, MimiNode node,
+                          const MimiEventDataBaseHeader* event) {
+  (void)node;
+  if (mimiEventAsClicked(event)) set_status(user, "Ready");
+}
+
+/* The window's events, while the page shows. */
+static void window_event(void* user, MimiNode node,
+                         const MimiEventDataBaseHeader* event) {
+  (void)node;
+  if (mimiEventAsWindowCloseRequested(event))
+    ((State*)user)->window_closing = MIMI_TRUE;
+}
+
+/* The page is gone: its items go from the window, if the window stays. */
+static void gone(void* user, MimiNode node,
+                 const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  if (!mimiEventAsNodeDestroyed(event) || s->window_closing) return;
+  remove_item(&s->download);
+  remove_item(&s->status);
+  remove_item(&s->button);
+}
+
+void page_toolbar(Showcase* app, MimiNode parent) {
+  State* s = ui_new(sizeof *s);
+  s->app = app;
+  MimiNode page = ui_page(parent, s, gone);
+  mimiSetGap(page, UI_SP(LG));
+  show_items(s);
+  s->machines_text = mimiText(page, "");
+  show_machines(s);
+  MimiNode buttons = ui_row(page, MIMI_SPACING_MD);
+  s->toggle =
+      mimiButton(buttons, "Start a download", ui_on(download_clicked, s));
+  mimiButton(buttons, "Long status", ui_on(long_clicked, s));
+  mimiButton(buttons, "Short status", ui_on(short_clicked, s));
+  showcase_listen(app, window_event, s);
 }

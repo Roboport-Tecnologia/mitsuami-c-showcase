@@ -27,7 +27,7 @@ case "$errors" in
     exit 1
     ;;
 esac
-pages=$(grep -c '^    {"' "$here/../src/main.c")
+pages=$(grep -o '{"[^"]*", page_' "$here/../src/main.c" | wc -l)
 captured=$(ls "$out/pages" | grep -c '\.png$' || true)
 if [ "$status" -ne 0 ] || [ "$captured" -ne "$pages" ]; then
     echo "captured $captured of $pages pages:"

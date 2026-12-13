@@ -3,74 +3,126 @@
    - vertical lines between groups of buttons in a row;
    - a playground: turn a bar of buttons from a row to a column, and its
      separators with it.
-   - a raw platform setting: GTK's spacer class. */
+   - a raw platform setting: GTK's spacer class, AppKit's transparent,
+     Kirigami's light weight; on Windows there's none, as Fluent's divider
+     is a plain line. */
+
+#if defined(__APPLE__)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
+#if defined(SHOWCASE_KDE)
+#include <mitsuami/mitsuami_rop_qt_native.h>
+#endif
 
 #include "pages.h"
-#include "ui.h"
 
-static uint32_t separator(bool vertical)
-{
-    uint32_t id = ui_create(MITSUAMI_KIND_SEPARATOR);
-    ui_set_enum(id, MITSUAMI_ENUM_PROP_ORIENTATION, vertical);
-    return id;
+typedef struct {
+  MimiNode bar, line;
+#if defined(SHOWCASE_KDE)
+  /* Looked up as the page is built: a tweak can make no mimi calls. */
+  PFN_mimiSetQtIntPropertyROP set_int;
+#endif
+} State;
+
+static void gallery(MimiNode page) {
+  MimiNode section = ui_section(page, "Between groups");
+  mimiCheckbox(section, "Start with sound");
+  mimiCheckbox(section, "Pause in the background");
+  mimiSeparator(section);
+  mimiCheckbox(section, "Check for updates");
+  mimiSeparator(section);
+  /* Stretched, so the vertical line runs the row's height. */
+  MimiNode row =
+      mimiRow(section, .gap = UI_SP(SM), .alignItems = MIMI_ALIGN_STRETCH);
+  mimiButton(row, "Cut");
+  mimiButton(row, "Copy");
+  mimiButton(row, "Paste");
+  mimiSetOrientation(mimiSeparator(row), MIMI_ORIENTATION_VERTICAL);
+  mimiButton(row, "Undo");
+  mimiButton(row, "Redo");
 }
 
-static uint32_t gallery(void)
-{
-    uint32_t section = ui_section("Between groups");
-    uint32_t row = ui_row(SP_SM);
-    ui_check(mitsuami_set_align_items(row, 4), "align");
-    ui_add(row, ui_button("Cut", NULL, NULL), ui_button("Copy", NULL, NULL), ui_button("Paste", NULL, NULL),
-           separator(true), ui_button("Undo", NULL, NULL), ui_button("Redo", NULL, NULL), 0);
-    ui_add(section, ui_labelled(MITSUAMI_KIND_CHECKBOX, "Start with sound"),
-           ui_labelled(MITSUAMI_KIND_CHECKBOX, "Pause in the background"), separator(false),
-           ui_labelled(MITSUAMI_KIND_CHECKBOX, "Check for updates"), separator(false), row, 0);
-    return section;
-}
-
-static uint32_t bar, line;
-
-static void turned(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)user;
-    (void)node;
-    if (event->kind != MITSUAMI_EVENT_KIND_CHANGED)
-        return;
-    ui_check(mitsuami_set_direction(bar, !event->flag), "direction");
-    ui_set_enum(line, MITSUAMI_ENUM_PROP_ORIENTATION, !event->flag);
+static void turned(void* user, MimiNode node,
+                   const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (!toggled) return;
+  mimiSetDirection(s->bar, toggled->checked ? MIMI_LAYOUT_DIRECTION_COLUMN
+                                            : MIMI_LAYOUT_DIRECTION_ROW);
+  mimiSetOrientation(s->line, toggled->checked ? MIMI_ORIENTATION_HORIZONTAL
+                                               : MIMI_ORIENTATION_VERTICAL);
 }
 
 /* A bar of buttons that turns, and its separators with it. */
-static uint32_t playground(void)
-{
-    uint32_t section = ui_section("Try it");
-    uint32_t toggle = ui_labelled(MITSUAMI_KIND_SWITCH, "Buttons in a column");
-    ui_on(toggle, turned, NULL);
-    uint32_t toggle_row = ui_row(SP_SM);
-    ui_add(toggle_row, toggle, ui_text("Buttons in a column"), 0);
-    bar = ui_column(SP_SM);
-    ui_check(mitsuami_set_direction(bar, true), "direction");
-    ui_check(mitsuami_set_align_self(bar, 1), "align");
-    line = separator(true);
-    ui_add(bar, ui_button("Back", NULL, NULL), ui_button("Forward", NULL, NULL), line,
-           ui_button("Reload", NULL, NULL), 0);
-    ui_add(section, toggle_row, bar, 0);
-    return section;
+static void playground(State* s, MimiNode page) {
+  MimiNode section = ui_section(page, "Try it");
+  /* The switch alone: its label is its accessible name. */
+  mimiSwitch(section, "Buttons in a column", ui_on(turned, s));
+  s->bar = mimiRow(section, .gap = UI_SP(SM), .alignSelf = MIMI_ALIGN_START);
+  mimiButton(s->bar, "Back");
+  mimiButton(s->bar, "Forward");
+  s->line = mimiSeparator(s->bar);
+  mimiSetOrientation(s->line, MIMI_ORIENTATION_VERTICAL);
+  mimiButton(s->bar, "Reload");
 }
 
-static uint32_t platform_option(void)
-{
-    uint32_t section = ui_section("A platform option");
-    uint32_t tweaked = ui_create(MITSUAMI_KIND_SEPARATOR);
-    bool gtk = ui_gtk_add_class(tweaked, "spacer");
-    ui_add(section, ui_text("Plain"), ui_create(MITSUAMI_KIND_SEPARATOR), ui_text("Tweaked"), tweaked, 0);
-    ui_add(section, ui_caption(gtk ? "GTK: the spacer class keeps the separator's room but draws nothing, as libadwaita spaces groups." : "This port sets it on GTK only."), 0);
-    return section;
+/* The platform's own setting for the separator, past mitsuami's props. It
+   runs again when they change, so it has to be idempotent. */
+#if defined(__APPLE__)
+static void tweak(MimiNode node, void* box, void* user) {
+  (void)node;
+  (void)user;
+  ((void (*)(void*, SEL, BOOL))objc_msgSend)(
+      box, sel_registerName("setTransparent:"), YES);
+}
+#elif defined(SHOWCASE_KDE)
+static void tweak(MimiNode node, void* separator, void* user) {
+  (void)node;
+  PFN_mimiSetQtIntPropertyROP set_int = *(PFN_mimiSetQtIntPropertyROP*)user;
+  /* Kirigami.Separator.Weight.Light */
+  ui_check(set_int(separator, "weight", 0), "weight");
+}
+#endif
+
+static void platform_option(State* s, MimiNode page) {
+  (void)s;
+  MimiNode section = ui_section(page, "A platform option");
+  mimiText(section, "Plain");
+  mimiSeparator(section);
+  mimiText(section, "Tweaked");
+  MimiNode tweaked = mimiSeparator(section);
+#if defined(__APPLE__)
+  const char* about =
+      ui_appkit_tweak(tweaked, tweak, NULL)
+          ? "AppKit: transparent keeps the separator's room but draws nothing."
+          : "This port doesn't set it here.";
+#elif defined(_WIN32)
+  (void)tweaked;
+  const char* about = "WinUI: none; Fluent's divider is a plain line.";
+#elif defined(SHOWCASE_KDE)
+  s->set_int =
+      (PFN_mimiSetQtIntPropertyROP)ui_proc(tweaked, "mimiSetQtIntPropertyROP");
+  const char* about = s->set_int && ui_qt_tweak(tweaked, tweak, &s->set_int)
+                          ? "Kirigami: the light weight, as inside lists and "
+                            "cards."
+                          : "This port doesn't set it here.";
+#else
+  const char* about =
+      ui_gtk_add_class(tweaked, "spacer")
+          ? "GTK: the spacer class keeps the separator's room but draws "
+            "nothing, as libadwaita spaces groups."
+          : "This port doesn't set it here.";
+#endif
+  ui_caption(section, about);
 }
 
-uint32_t page_separator(void)
-{
-    uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), platform_option(), 0);
-    return page;
+void page_separator(Showcase* app, MimiNode parent) {
+  (void)app;
+  State* s = ui_new(sizeof *s);
+  MimiNode page = ui_page(parent, s, NULL);
+  gallery(page);
+  playground(s, page);
+  platform_option(s, page);
 }

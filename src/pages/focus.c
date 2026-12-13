@@ -5,249 +5,313 @@
      extension, the extension, or all of it;
    - Rename… opens a dialog whose field is focused with the name selected
      as it opens.
-   The ABI counts characters as people see them; this page counts code
-   points, which is the same for these names (the emoji is one). */
+   Selections count characters as people see them (graphemes), as
+   mimiSelectText does. */
 
 #include <stdint.h>
-#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "pages.h"
-#include "ui.h"
 
-static size_t chars(const char *text, size_t bytes)
-{
-    size_t n = 0;
-    for (size_t i = 0; i < bytes && text[i]; i++)
-        n += ((unsigned char)text[i] & 0xc0) != 0x80;
-    return n;
+/* How many graphemes the first `bytes` of `text` hold. */
+static uint32_t chars(const char* text, size_t bytes) {
+  uint32_t n = 0;
+  ui_check(mimiCountGraphemes(text, (uint32_t)bytes, &n), "graphemes");
+  return n;
 }
 
 /* Its length, and where its name ends before the extension. */
-static void parts(const char *name, size_t *len, size_t *stem)
-{
-    *len = chars(name, strlen(name));
-    const char *dot = strrchr(name, '.');
-    *stem = dot && dot > name ? chars(name, (size_t)(dot - name)) : *len;
+static void parts(const char* name, uint32_t* len, uint32_t* stem) {
+  *len = chars(name, strlen(name));
+  const char* dot = strrchr(name, '.');
+  *stem = dot && dot > name ? chars(name, (size_t)(dot - name)) : *len;
 }
 
-static uint32_t field(const char *label, const char *placeholder)
-{
-    uint32_t id = ui_create(MITSUAMI_KIND_TEXT_INPUT);
-    ui_set_text(id, MITSUAMI_TEXT_PROP_A11Y_LABEL, label);
-    if (placeholder)
-        ui_set_text(id, MITSUAMI_TEXT_PROP_PLACEHOLDER, placeholder);
-    return id;
+/* Unicode's White_Space, which Rust's trim() takes off. */
+static MimiBool32 white_space(uint32_t c) {
+  return (c >= 0x09 && c <= 0x0D) || c == 0x20 || c == 0x85 || c == 0xA0 ||
+         c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 ||
+         c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
 }
 
-static uint32_t group(const char *title, uint32_t content)
-{
-    uint32_t id = ui_create(MITSUAMI_KIND_GROUP);
-    ui_set_text(id, MITSUAMI_TEXT_PROP_TITLE, title);
-    ui_add(id, content, 0);
-    return id;
+/* Whether `text` (UTF-8) is empty once trimmed. */
+static MimiBool32 blank(const char* text) {
+  const unsigned char* at = (const unsigned char*)text;
+  while (*at) {
+    uint32_t c = *at;
+    int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+    c &= more ? 0x3F >> more : 0x7F;
+    at++;
+    for (; more && (*at & 0xC0) == 0x80; more--) c = c << 6 | (*at++ & 0x3F);
+    if (!white_space(c)) return MIMI_FALSE;
+  }
+  return MIMI_TRUE;
 }
 
-static struct {
-    char name[128], email[128];
-    uint32_t name_field, email_field, status;
-} form;
-
-enum { NAME, EMAIL, FOCUS_NAME, FOCUS_EMAIL, SAVE };
-
-static bool blank(const char *text)
-{
-    return strspn(text, " \t") == strlen(text);
+/* Replaces a page's string with a copy of `text`. */
+static void keep(char** into, const char* text) {
+  size_t size = strlen(text) + 1;
+  char* copy = realloc(*into, size);
+  if (!copy) abort();
+  memcpy(copy, text, size);
+  *into = copy;
 }
 
-static void form_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    uintptr_t which = (uintptr_t)user;
-    if (which <= EMAIL) {
-        if (event->kind == MITSUAMI_EVENT_KIND_CHANGED)
-            ui_event_text(event, which == NAME ? form.name : form.email, sizeof form.name);
-        return;
-    }
-    if (event->kind != MITSUAMI_EVENT_KIND_CLICK)
-        return;
-    if (which == FOCUS_NAME) {
-        ui_check(mitsuami_focus(form.name_field), "focus");
-    } else if (which == FOCUS_EMAIL) {
-        ui_check(mitsuami_focus(form.email_field), "focus");
-    } else if (blank(form.name)) {
-        ui_set_text(form.status, MITSUAMI_TEXT_PROP_TEXT, "A name is needed.");
-        ui_check(mitsuami_focus(form.name_field), "focus");
-    } else if (blank(form.email)) {
-        ui_set_text(form.status, MITSUAMI_TEXT_PROP_TEXT, "An email address is needed.");
-        ui_check(mitsuami_focus(form.email_field), "focus");
-    } else {
-        ui_set_text(form.status, MITSUAMI_TEXT_PROP_TEXT, "Saved.");
-    }
+typedef struct Page Page;
+
+/* What a button of the page does. */
+typedef struct {
+  Page* page;
+  int which;
+} Action;
+
+enum {
+  FOCUS_NAME,
+  FOCUS_EMAIL,
+  SAVE,
+  SELECT_NAME,
+  SELECT_EXTENSION,
+  SELECT_ALL,
+  OPEN,
+  CANCEL,
+  COMMIT,
+  ACTIONS
+};
+
+struct Page {
+  MimiInstance instance;
+  MimiNode launcher;
+  Action actions[ACTIONS];
+  /* The form's. Each string is the page's, freed with it. */
+  char *name, *email;
+  MimiNode name_field, email_field, status;
+  /* The file name's. */
+  char* file_name;
+  MimiNode file_field;
+  /* The dialog's. */
+  char *file, *draft;
+  MimiNode file_text, dialog, rename;
+};
+
+static MimiNode field(MimiNode parent, const char* label,
+                      const char* placeholder, void* on) {
+  MimiNode node = mimiTextInput(parent, .userData = on);
+  mimiSetA11yLabel(node, label);
+  if (placeholder) mimiSetPlaceholder(node, placeholder);
+  return node;
 }
 
-static uint32_t a_form(void)
-{
-    form.name[0] = form.email[0] = '\0';
-    uint32_t column = ui_column(SP_SM);
-    form.name_field = field("Name", "Name");
-    ui_on(form.name_field, form_event, (void *)NAME);
-    form.email_field = field("Email", "Email");
-    ui_on(form.email_field, form_event, (void *)EMAIL);
-    uint32_t row = ui_row(SP_SM);
-    uint32_t save = ui_button("Save", form_event, (void *)SAVE);
-    ui_set_enum(save, MITSUAMI_ENUM_PROP_BUTTON_ROLE, 1);
-    form.status = ui_text("");
-    ui_check(mitsuami_set_color(form.status, MITSUAMI_COLOR_PROP_TEXT_COLOR, 1, 0, 0, 0, 0), "colour");
-    ui_add(row, ui_button("Focus Name", form_event, (void *)FOCUS_NAME),
-           ui_button("Focus Email", form_event, (void *)FOCUS_EMAIL), save, form.status, 0);
-    ui_add(column, form.name_field, form.email_field, row, 0);
-    return group("Focus a field", column);
+/* A group's content, in the group. */
+static MimiNode group(MimiNode parent, const char* title, MimiNode* content,
+                      MimiBool32 row) {
+  MimiNode node = mimiGroup(parent, title);
+  *content =
+      row ? ui_row(node, MIMI_SPACING_MD) : ui_column(node, MIMI_SPACING_SM);
+  return node;
 }
 
-static struct {
-    char name[128];
-    uint32_t field;
-} file;
-
-static void selection_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    uintptr_t which = (uintptr_t)user;
-    if (which == 0) {
-        if (event->kind == MITSUAMI_EVENT_KIND_CHANGED)
-            ui_event_text(event, file.name, sizeof file.name);
-        return;
-    }
-    if (event->kind != MITSUAMI_EVENT_KIND_CLICK)
-        return;
-    size_t len, stem;
-    parts(file.name, &len, &stem);
-    if (which == 1)
-        ui_check(mitsuami_select_text(file.field, 0, stem), "select");
-    else if (which == 2)
-        ui_check(mitsuami_select_text(file.field, stem + 1 < len ? stem + 1 : len, len), "select");
-    else
-        ui_check(mitsuami_select_text(file.field, 0, SIZE_MAX), "select");
+static void close_dialog(Page* p) {
+  if (p->dialog) ui_check(mimiDestroyNode(p->dialog), "close");
+  p->dialog = MIMI_NULL_HANDLE;
 }
 
-static uint32_t selection(void)
-{
-    snprintf(file.name, sizeof file.name, "\xF0\x9F\x8C\x85 Sunrise.2026.jpeg");
-    uint32_t column = ui_column(SP_SM);
-    file.field = field("File name", NULL);
-    ui_set_text(file.field, MITSUAMI_TEXT_PROP_VALUE, file.name);
-    ui_on(file.field, selection_event, (void *)0);
-    uint32_t row = ui_row(SP_SM);
-    ui_add(row, ui_button("Select Name", selection_event, (void *)1),
-           ui_button("Select Extension", selection_event, (void *)2),
-           ui_button("Select All", selection_event, (void *)3), 0);
-    ui_add(column, file.field, row, 0);
-    return group("Select part of a field", column);
+/* As Rust's: Enter in the field commits even a blank name. */
+static void commit(Page* p) {
+  keep(&p->file, p->draft);
+  mimiSetText(p->file_text, p->file);
+  close_dialog(p);
 }
 
-static struct {
-    char file[128], draft[128];
-    uint32_t text, window, rename;
-} dialog;
+static void open_dialog(Page* p);
 
-enum { OPEN, DRAFT, CANCEL, COMMIT, CLOSED };
-
-static void close_dialog(void)
-{
-    if (dialog.window)
-        mitsuami_destroy(dialog.window);
-    dialog.window = 0;
+static void form_save(Page* p) {
+  if (blank(p->name)) {
+    mimiSetText(p->status, "A name is needed.");
+    ui_check(mimiFocusNode(p->name_field), "focus");
+  } else if (blank(p->email)) {
+    mimiSetText(p->status, "An email address is needed.");
+    ui_check(mimiFocusNode(p->email_field), "focus");
+  } else {
+    mimiSetText(p->status, "Saved.");
+  }
 }
 
-static void commit(void)
-{
-    if (strspn(dialog.draft, " ") == strlen(dialog.draft))
-        return;
-    snprintf(dialog.file, sizeof dialog.file, "%s", dialog.draft);
-    ui_set_text(dialog.text, MITSUAMI_TEXT_PROP_TEXT, dialog.file);
-    close_dialog();
+static void clicked(void* user, MimiNode node,
+                    const MimiEventDataBaseHeader* event) {
+  (void)node;
+  if (!mimiEventAsClicked(event)) return;
+  const Action* a = user;
+  Page* p = a->page;
+  uint32_t len, stem;
+  parts(p->file_name, &len, &stem);
+  switch (a->which) {
+    case FOCUS_NAME:
+      ui_check(mimiFocusNode(p->name_field), "focus");
+      break;
+    case FOCUS_EMAIL:
+      ui_check(mimiFocusNode(p->email_field), "focus");
+      break;
+    case SAVE:
+      form_save(p);
+      break;
+    case SELECT_NAME:
+      ui_check(mimiSelectText(p->file_field, 0, stem), "select");
+      break;
+    case SELECT_EXTENSION:
+      ui_check(
+          mimiSelectText(p->file_field, stem + 1 < len ? stem + 1 : len, len),
+          "select");
+      break;
+    case SELECT_ALL:
+      ui_check(mimiSelectText(p->file_field, 0, UINT32_MAX), "select");
+      break;
+    case OPEN:
+      open_dialog(p);
+      break;
+    case CANCEL:
+      close_dialog(p);
+      break;
+    case COMMIT:
+      commit(p);
+      break;
+  }
 }
 
-static void dialog_event(void *user, uint32_t node, const MitsuamiEvent *event);
+static void* on(Page* p, int which) {
+  p->actions[which] = (Action){p, which};
+  return ui_on(clicked, &p->actions[which]);
+}
+
+/* Keeps a field's text in one of the page's strings. */
+static void keep_text(char** into, const MimiEventDataBaseHeader* event) {
+  const MimiEventDataTextChanged* changed = mimiEventAsTextChanged(event);
+  if (changed) keep(into, changed->text);
+}
+
+static void name_changed(void* user, MimiNode node,
+                         const MimiEventDataBaseHeader* event) {
+  (void)node;
+  keep_text(&((Page*)user)->name, event);
+}
+
+static void email_changed(void* user, MimiNode node,
+                          const MimiEventDataBaseHeader* event) {
+  (void)node;
+  keep_text(&((Page*)user)->email, event);
+}
+
+static void file_name_changed(void* user, MimiNode node,
+                              const MimiEventDataBaseHeader* event) {
+  (void)node;
+  keep_text(&((Page*)user)->file_name, event);
+}
+
+static void a_form(Page* p, MimiNode page) {
+  MimiNode column;
+  group(page, "Focus a field", &column, MIMI_FALSE);
+  p->name_field = field(column, "Name", "Name", ui_on(name_changed, p));
+  p->email_field = field(column, "Email", "Email", ui_on(email_changed, p));
+  MimiNode row = ui_row(column, MIMI_SPACING_SM);
+  mimiButton(row, "Focus Name", on(p, FOCUS_NAME));
+  mimiButton(row, "Focus Email", on(p, FOCUS_EMAIL));
+  MimiNode save = mimiButton(row, "Save", on(p, SAVE));
+  mimiSetButtonRole(save, MIMI_BUTTON_ROLE_DEFAULT);
+  p->status = mimiText(row, "");
+  mimiSetTextColor(p->status,
+                   mimiColorSemantic(MIMI_SEMANTIC_COLOR_SECONDARY_LABEL));
+}
+
+static void selection(Page* p, MimiNode page) {
+  keep(&p->file_name, "\xF0\x9F\x8C\x85 Sunrise.2026.jpeg");
+  MimiNode column;
+  group(page, "Select part of a field", &column, MIMI_FALSE);
+  p->file_field = field(column, "File name", NULL, ui_on(file_name_changed, p));
+  mimiSetValue(p->file_field, p->file_name);
+  MimiNode row = ui_row(column, MIMI_SPACING_SM);
+  mimiButton(row, "Select Name", on(p, SELECT_NAME));
+  mimiButton(row, "Select Extension", on(p, SELECT_EXTENSION));
+  mimiButton(row, "Select All", on(p, SELECT_ALL));
+}
+
+static void draft_event(void* user, MimiNode node,
+                        const MimiEventDataBaseHeader* event) {
+  (void)node;
+  if (mimiEventAsNodeDestroyed(event)) return;
+  Page* p = user;
+  if (mimiEventAsTextChanged(event)) {
+    keep_text(&p->draft, event);
+    mimiSetEnabled(p->rename, !blank(p->draft));
+  } else if (mimiEventAsSubmitted(event)) {
+    commit(p);
+  }
+}
+
+static void dialog_closed(void* user, MimiNode node,
+                          const MimiEventDataBaseHeader* event) {
+  (void)node;
+  if (mimiEventAsWindowCloseRequested(event)) close_dialog(user);
+}
 
 /* Focused, with the name selected, as it opens: asked before the window
    is up, it's done once the field is there. */
-static void open_dialog(void)
-{
-    if (dialog.window)
-        return;
-    const char *title = "Rename";
-    dialog.window = ui_node(mitsuami_create_window((const uint8_t *)title, strlen(title), 360, -1), "window");
-    ui_check(mitsuami_set_modal(dialog.window, showcase_window(), 0), "modal");
-    ui_on(dialog.window, dialog_event, (void *)CLOSED);
-    snprintf(dialog.draft, sizeof dialog.draft, "%s", dialog.file);
-    uint32_t content = ui_column(SP_MD);
-    ui_padding(content, SP_XL);
-    uint32_t name = field("New name", NULL);
-    ui_set_text(name, MITSUAMI_TEXT_PROP_VALUE, dialog.draft);
-    ui_on(name, dialog_event, (void *)DRAFT);
-    uint32_t buttons = ui_row(SP_SM);
-    ui_check(mitsuami_set_justify(buttons, 2), "justify");
-    uint32_t cancel = ui_button("Cancel", dialog_event, (void *)CANCEL);
-    ui_set_enum(cancel, MITSUAMI_ENUM_PROP_BUTTON_ROLE, 2);
-    dialog.rename = ui_button("Rename", dialog_event, (void *)COMMIT);
-    ui_set_enum(dialog.rename, MITSUAMI_ENUM_PROP_BUTTON_ROLE, 1);
-    ui_add(buttons, cancel, dialog.rename, 0);
-    ui_add(content, ui_text("New name:"), name, buttons, 0);
-    ui_add(dialog.window, content, 0);
-    size_t len, stem;
-    parts(dialog.draft, &len, &stem);
-    ui_check(mitsuami_select_text(name, 0, stem), "select");
+static void open_dialog(Page* p) {
+  if (p->dialog) return;
+  p->dialog = mimiWindow(p->instance, "Rename",
+                         .userData = ui_on(dialog_closed, p), .size = {360, 0},
+                         .sizing = MIMI_WINDOW_SIZING_FIT_CONTENT_HEIGHT);
+  ui_check(mimiSetWindowModal(p->dialog, p->launcher, MIMI_MODALITY_OWNER),
+           "modal");
+  keep(&p->draft, p->file);
+  MimiNode content = mimiColumn(p->dialog, .gap = UI_SP(MD),
+                                .padding = mimiEdgesAll(UI_SP(XL)));
+  mimiText(content, "New name:");
+  MimiNode name = field(content, "New name", NULL, ui_on(draft_event, p));
+  mimiSetValue(name, p->draft);
+  MimiNode buttons =
+      mimiRow(content, .gap = UI_SP(SM), .alignItems = MIMI_ALIGN_CENTER,
+              .justifyContent = MIMI_JUSTIFY_END);
+  MimiNode cancel = mimiButton(buttons, "Cancel", on(p, CANCEL));
+  mimiSetButtonRole(cancel, MIMI_BUTTON_ROLE_CANCEL);
+  p->rename = mimiButton(buttons, "Rename", on(p, COMMIT));
+  mimiSetButtonRole(p->rename, MIMI_BUTTON_ROLE_DEFAULT);
+  mimiSetEnabled(p->rename, !blank(p->draft));
+  uint32_t len, stem;
+  parts(p->draft, &len, &stem);
+  ui_check(mimiSelectText(name, 0, stem), "select");
 }
 
-static void dialog_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    switch ((uintptr_t)user) {
-    case OPEN:
-        if (event->kind == MITSUAMI_EVENT_KIND_CLICK)
-            open_dialog();
-        break;
-    case DRAFT:
-        if (event->kind == MITSUAMI_EVENT_KIND_CHANGED) {
-            ui_event_text(event, dialog.draft, sizeof dialog.draft);
-            ui_set_bool(dialog.rename, MITSUAMI_BOOL_PROP_ENABLED, strspn(dialog.draft, " ") != strlen(dialog.draft));
-        } else if (event->kind == MITSUAMI_EVENT_KIND_SUBMIT) {
-            commit();
-        }
-        break;
-    case CANCEL:
-        if (event->kind == MITSUAMI_EVENT_KIND_CLICK)
-            close_dialog();
-        break;
-    case COMMIT:
-        if (event->kind == MITSUAMI_EVENT_KIND_CLICK)
-            commit();
-        break;
-    case CLOSED:
-        if (event->kind == MITSUAMI_EVENT_KIND_CLOSE_REQUESTED)
-            dialog.window = 0;
-        break;
-    }
+static void rename_dialog(Page* p, MimiNode page) {
+  keep(&p->file, "Quarterly report.pdf");
+  MimiNode row;
+  group(page, "Focus as a dialog opens", &row, MIMI_TRUE);
+  p->file_text = mimiText(row, p->file, .grow = 1);
+  mimiButton(row, "Rename\xE2\x80\xA6", on(p, OPEN));
 }
 
-static uint32_t rename_dialog(void)
-{
-    snprintf(dialog.file, sizeof dialog.file, "Quarterly report.pdf");
-    uint32_t row = ui_row(SP_MD);
-    dialog.text = ui_text(dialog.file);
-    ui_check(mitsuami_set_grow(dialog.text, 1), "grow");
-    ui_add(row, dialog.text, ui_button("Rename\xE2\x80\xA6", dialog_event, (void *)OPEN), 0);
-    return group("Focus as a dialog opens", row);
+/* The dialog goes with the page, and its strings with its state. */
+static void gone(void* user, MimiNode node,
+                 const MimiEventDataBaseHeader* event) {
+  (void)node;
+  (void)event;
+  Page* p = user;
+  close_dialog(p);
+  free(p->name);
+  free(p->email);
+  free(p->file_name);
+  free(p->file);
+  free(p->draft);
 }
 
-uint32_t page_focus(void)
-{
-    dialog.window = 0;
-    showcase_on_leave(close_dialog);
-    uint32_t page = ui_column(SP_LG);
-    ui_padding(page, SP_XL);
-    ui_add(page, a_form(), selection(), rename_dialog(), 0);
-    return page;
+void page_focus(Showcase* app, MimiNode parent) {
+  Page* p = ui_new(sizeof *p);
+  MimiNode page = ui_page(parent, p, gone);
+  p->instance = ui_instance(page);
+  p->launcher = showcase_window(app);
+  keep(&p->name, "");
+  keep(&p->email, "");
+  MimiNode column = ui_column(page, MIMI_SPACING_LG);
+  a_form(p, column);
+  selection(p, column);
+  rename_dialog(p, column);
 }

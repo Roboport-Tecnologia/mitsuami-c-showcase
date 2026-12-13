@@ -5,9 +5,10 @@
    - toggle buttons, which stay pressed until clicked again;
    - icons in colours of their own, as a bookmark picker has them: only the
      icon takes the colour, the caption and bezel stay the platform's.
-   - a raw platform setting, past the semantic props, through
-     mitsuami_set_native_tweak: GTK's circular style class, AppKit's large
-     control size. */
+   - a raw platform setting, past the semantic props, through the
+     platform's native tweak: GTK's circular style class, AppKit's large
+     control size, Qt Quick's padding, WinUI's corner radius (untested:
+     only compiled). */
 
 #include <stdio.h>
 
@@ -16,269 +17,339 @@
 #include <objc/runtime.h>
 #endif
 
+#include <mitsuami/mitsuami_rop_qt_native.h>
+#include <mitsuami/mitsuami_rop_winui_native.h>
+
 #include "pages.h"
-#include "ui.h"
 
-static const char *const roles[] = {"Normal", "Default", "Cancel", "Destructive"};
-static const char *const styles[] = {"Automatic", "Bordered", "Borderless", "Prominent"};
+static const char* const roles[] = {"Normal", "Default", "Cancel",
+                                    "Destructive"};
+static const char* const styles[] = {"Automatic", "Bordered", "Borderless",
+                                     "Prominent"};
 
-static uint32_t in_row(uint32_t child)
-{
-    uint32_t row = ui_row(SP_NONE);
-    ui_add(row, child, 0);
-    return row;
-}
+typedef struct {
+  /* The playground's. */
+  MimiNode button, clicks_text;
+  unsigned clicks;
+  /* The suggested action's. */
+  MimiNode done_text;
+  /* The toggle buttons'. */
+  MimiBool32 bold, italic;
+  MimiNode bold_buttons[2], italic_button, toggles_text;
+  /* The icon colours'. */
+  MimiNode picked_text;
+} Page;
 
 /* A row per role, a column per style, and the same disabled. */
-static uint32_t gallery(void)
-{
-    uint32_t section = ui_section("Roles and styles");
-    uint32_t grid = ui_grid(4, SP_LG, SP_SM);
-    const char *headers[] = {"", "Bordered", "Borderless", "Disabled"};
-    for (size_t i = 0; i < UI_LEN(headers); i++)
-        ui_add(grid, ui_text(headers[i]), 0);
-    for (uint32_t role = 0; role < UI_LEN(roles); role++) {
-        uint32_t bordered = ui_button(roles[role], NULL, NULL);
-        ui_set_enum(bordered, MITSUAMI_ENUM_PROP_BUTTON_ROLE, role);
-        uint32_t borderless = ui_button(roles[role], NULL, NULL);
-        ui_set_enum(borderless, MITSUAMI_ENUM_PROP_BUTTON_ROLE, role);
-        ui_set_enum(borderless, MITSUAMI_ENUM_PROP_BUTTON_STYLE, 2);
-        uint32_t disabled = ui_button(roles[role], NULL, NULL);
-        ui_set_enum(disabled, MITSUAMI_ENUM_PROP_BUTTON_ROLE, role);
-        ui_set_bool(disabled, MITSUAMI_BOOL_PROP_ENABLED, false);
-        ui_add(grid, ui_text(roles[role]), in_row(bordered), in_row(borderless), in_row(disabled), 0);
-    }
-    ui_add(section, grid, 0);
-    return section;
+static void gallery(MimiNode page) {
+  MimiNode section = ui_section(page, "Roles and styles");
+  MimiNode grid = ui_grid(section, 4, MIMI_SPACING_LG, MIMI_SPACING_SM);
+  const char* headers[] = {"", "Bordered", "Borderless", "Disabled"};
+  for (size_t i = 0; i < UI_LEN(headers); i++) mimiText(grid, headers[i]);
+  for (size_t role = 0; role < UI_LEN(roles); role++) {
+    mimiText(grid, roles[role]);
+    MimiNode bordered =
+        mimiButton(ui_row(grid, MIMI_SPACING_NONE), roles[role]);
+    mimiSetButtonRole(bordered, (MimiButtonRole)role);
+    MimiNode borderless =
+        mimiButton(ui_row(grid, MIMI_SPACING_NONE), roles[role]);
+    mimiSetButtonRole(borderless, (MimiButtonRole)role);
+    mimiSetButtonStyle(borderless, MIMI_BUTTON_STYLE_BORDERLESS);
+    MimiNode disabled =
+        mimiButton(ui_row(grid, MIMI_SPACING_NONE), roles[role]);
+    mimiSetButtonRole(disabled, (MimiButtonRole)role);
+    mimiSetEnabled(disabled, MIMI_FALSE);
+  }
 }
 
-static struct {
-    uint32_t button, clicks_text;
-    unsigned clicks;
-} play;
+static void role_chosen(void* user, MimiNode node,
+                        const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataSelectionChanged* chosen =
+      mimiEventAsSelectionChanged(event);
+  if (chosen) mimiSetButtonRole(p->button, (MimiButtonRole)chosen->index);
+}
 
-static void play_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    char text[256];
-    switch ((uintptr_t)user) {
-    case 0: /* role */
-        if (event->kind == MITSUAMI_EVENT_KIND_CHANGED)
-            ui_set_enum(play.button, MITSUAMI_ENUM_PROP_BUTTON_ROLE, (uint32_t)event->index);
-        break;
-    case 1: /* style */
-        if (event->kind == MITSUAMI_EVENT_KIND_CHANGED)
-            ui_set_enum(play.button, MITSUAMI_ENUM_PROP_BUTTON_STYLE, (uint32_t)event->index);
-        break;
-    case 2: /* label */
-        if (event->kind == MITSUAMI_EVENT_KIND_CHANGED)
-            ui_set_text(play.button, MITSUAMI_TEXT_PROP_LABEL, ui_event_text(event, text, sizeof text));
-        break;
-    case 3: /* enabled */
-        if (event->kind == MITSUAMI_EVENT_KIND_CHANGED)
-            ui_set_bool(play.button, MITSUAMI_BOOL_PROP_ENABLED, event->flag);
-        break;
-    case 4: /* the button */
-        if (event->kind != MITSUAMI_EVENT_KIND_CLICK)
-            break;
-        play.clicks++;
-        if (play.clicks == 1)
-            snprintf(text, sizeof text, "Clicked once");
-        else
-            snprintf(text, sizeof text, "Clicked %u times", play.clicks);
-        ui_set_text(play.clicks_text, MITSUAMI_TEXT_PROP_TEXT, text);
-        break;
-    }
+static void style_chosen(void* user, MimiNode node,
+                         const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataSelectionChanged* chosen =
+      mimiEventAsSelectionChanged(event);
+  if (chosen) mimiSetButtonStyle(p->button, (MimiButtonStyle)chosen->index);
+}
+
+static void label_changed(void* user, MimiNode node,
+                          const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataTextChanged* changed = mimiEventAsTextChanged(event);
+  if (changed) mimiSetLabel(p->button, changed->text);
+}
+
+static void enabled_toggled(void* user, MimiNode node,
+                            const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (toggled) mimiSetEnabled(p->button, toggled->checked);
+}
+
+static void play_clicked(void* user, MimiNode node,
+                         const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  if (!mimiEventAsClicked(event)) return;
+  p->clicks++;
+  if (p->clicks == 1)
+    mimiSetText(p->clicks_text, "Clicked once");
+  else
+    mimiSetTextf(p->clicks_text, MIMI_TEXT_PROPERTY_TEXT, "Clicked %u times",
+                 p->clicks);
+}
+
+static MimiNode select_of(MimiNode parent, const char* label,
+                          const char* const* options, uint32_t count,
+                          int32_t chosen, void* on) {
+  MimiNode select = mimiSelect(ui_row(parent, MIMI_SPACING_NONE), on);
+  mimiSetLabel(select, label);
+  mimiSetOptions(select, count, options);
+  mimiSetSelected(select, chosen);
+  return select;
 }
 
 /* One button, and its props to change. */
-static uint32_t playground(void)
-{
-    play.clicks = 0;
-    uint32_t section = ui_section("Try it");
-    uint32_t form = ui_form();
+static void playground(Page* p, MimiNode page) {
+  MimiNode section = ui_section(page, "Try it");
+  MimiNode form = ui_form(section);
 
-    uint32_t role = ui_select("Role", roles, UI_LEN(roles), 1);
-    ui_on(role, play_event, (void *)0);
-    uint32_t style = ui_select("Style", styles, UI_LEN(styles), 0);
-    ui_on(style, play_event, (void *)1);
-    uint32_t label = ui_create(MITSUAMI_KIND_TEXT_INPUT);
-    ui_set_text(label, MITSUAMI_TEXT_PROP_A11Y_LABEL, "Label");
-    ui_set_text(label, MITSUAMI_TEXT_PROP_VALUE, "Save");
-    ui_on(label, play_event, (void *)2);
-    uint32_t enabled = ui_labelled(MITSUAMI_KIND_SWITCH, "Enabled");
-    ui_set_bool(enabled, MITSUAMI_BOOL_PROP_CHECKED, true);
-    ui_on(enabled, play_event, (void *)3);
-    ui_add(form, ui_text("Role"), in_row(role), ui_text("Style"), in_row(style), ui_text("Label"), label,
-           ui_text("Enabled"), enabled, 0);
+  mimiText(form, "Role");
+  select_of(form, "Role", roles, UI_LEN(roles), 1, ui_on(role_chosen, p));
+  mimiText(form, "Style");
+  select_of(form, "Style", styles, UI_LEN(styles), 0, ui_on(style_chosen, p));
+  mimiText(form, "Label");
+  MimiNode label = mimiTextInput(form, .userData = ui_on(label_changed, p));
+  mimiSetA11yLabel(label, "Label");
+  mimiSetValue(label, "Save");
+  mimiText(form, "Enabled");
+  MimiNode enabled = mimiSwitch(form, "Enabled", ui_on(enabled_toggled, p));
+  mimiSetChecked(enabled, MIMI_TRUE);
 
-    play.button = ui_button("Save", play_event, (void *)4);
-    ui_set_enum(play.button, MITSUAMI_ENUM_PROP_BUTTON_ROLE, 1);
-    play.clicks_text = ui_text("Not clicked yet");
-    uint32_t row = ui_row(SP_MD);
-    ui_add(row, play.button, play.clicks_text, 0);
-    ui_add(section, form, row, 0);
-    return section;
+  MimiNode row = ui_row(section, MIMI_SPACING_MD);
+  p->button = mimiButton(row, "Save", ui_on(play_clicked, p));
+  mimiSetButtonRole(p->button, MIMI_BUTTON_ROLE_DEFAULT);
+  p->clicks_text = mimiText(row, "Not clicked yet");
 }
 
-static uint32_t done_text;
+/* What a suggested action's buttons say they did. */
+typedef struct {
+  Page* page;
+  const char* done;
+} Did;
 
-static void did(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    if (event->kind == MITSUAMI_EVENT_KIND_CLICK)
-        ui_set_text(done_text, MITSUAMI_TEXT_PROP_TEXT, user);
+static void did(void* user, MimiNode node,
+                const MimiEventDataBaseHeader* event) {
+  (void)node;
+  const Did* d = user;
+  if (mimiEventAsClicked(event)) mimiSetText(d->page->done_text, d->done);
 }
 
 /* The action a view suggests among others, in the accent fill, as a Git
    client's Commit: unlike a default button, it doesn't take Return. */
-static uint32_t suggested(void)
-{
-    uint32_t section = ui_section("A suggested action");
-    uint32_t row = ui_row(SP_MD);
-    uint32_t commit = ui_button("Commit", did, (void *)"Committed");
-    ui_set_enum(commit, MITSUAMI_ENUM_PROP_BUTTON_STYLE, 3);
-    done_text = ui_text("Nothing done yet");
-    ui_add(row, ui_button("Stash", did, (void *)"Stashed"), commit, done_text, 0);
-    ui_add(section, row, 0);
-    return section;
+static void suggested(Page* p, MimiNode page, Did* stashed, Did* committed) {
+  MimiNode section = ui_section(page, "A suggested action");
+  MimiNode row = ui_row(section, MIMI_SPACING_MD);
+  mimiButton(row, "Stash", ui_on(did, stashed));
+  MimiNode commit = mimiButton(row, "Commit", ui_on(did, committed));
+  mimiSetButtonStyle(commit, MIMI_BUTTON_STYLE_PROMINENT);
+  p->done_text = mimiText(row, "Nothing done yet");
 }
 
-static struct {
-    bool bold, italic;
-    uint32_t bold_buttons[2], italic_button, text;
-} toggle;
-
-static void show_toggles(void)
-{
-    static const char *const names[] = {"Plain", "Italic", "Bold", "Bold and italic"};
-    for (size_t i = 0; i < 2; i++)
-        ui_set_bool(toggle.bold_buttons[i], MITSUAMI_BOOL_PROP_CHECKED, toggle.bold);
-    ui_set_bool(toggle.italic_button, MITSUAMI_BOOL_PROP_CHECKED, toggle.italic);
-    ui_set_text(toggle.text, MITSUAMI_TEXT_PROP_TEXT, names[toggle.bold * 2 + toggle.italic]);
+static void show_toggles(Page* p) {
+  static const char* const names[] = {"Plain", "Italic", "Bold",
+                                      "Bold and italic"};
+  for (size_t i = 0; i < 2; i++) mimiSetChecked(p->bold_buttons[i], p->bold);
+  mimiSetChecked(p->italic_button, p->italic);
+  mimiSetText(p->toggles_text, names[(p->bold ? 2 : 0) + (p->italic ? 1 : 0)]);
 }
 
-static void toggled(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    if (event->kind != MITSUAMI_EVENT_KIND_CHANGED)
-        return;
-    *(bool *)user = event->flag;
-    show_toggles();
+static void bold_toggled(void* user, MimiNode node,
+                         const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (!toggled) return;
+  p->bold = toggled->checked;
+  show_toggles(p);
+}
+
+static void italic_toggled(void* user, MimiNode node,
+                           const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (!toggled) return;
+  p->italic = toggled->checked;
+  show_toggles(p);
 }
 
 /* Buttons that stay pressed, bordered and borderless, one with only an
    icon, as a text editor's formatting bar has them. */
-static uint32_t toggles(void)
-{
-    toggle.bold = true;
-    toggle.italic = false;
-    uint32_t section = ui_section("Toggle buttons");
-    uint32_t row = ui_row(SP_MD);
-    toggle.bold_buttons[0] = ui_labelled(MITSUAMI_KIND_TOGGLE_BUTTON, "Bold");
-    toggle.italic_button = ui_labelled(MITSUAMI_KIND_TOGGLE_BUTTON, "Italic");
-    ui_set_text(toggle.italic_button, MITSUAMI_TEXT_PROP_ICON,
-                UI_ICON("italic", "format-text-italic-symbolic", "\xEE\xA3\x9B"));
-    ui_set_bool(toggle.italic_button, MITSUAMI_BOOL_PROP_ICON_ONLY, true);
-    toggle.bold_buttons[1] = ui_labelled(MITSUAMI_KIND_TOGGLE_BUTTON, "Bold");
-    ui_set_enum(toggle.bold_buttons[1], MITSUAMI_ENUM_PROP_BUTTON_STYLE, 2);
-    ui_on(toggle.bold_buttons[0], toggled, &toggle.bold);
-    ui_on(toggle.bold_buttons[1], toggled, &toggle.bold);
-    ui_on(toggle.italic_button, toggled, &toggle.italic);
-    toggle.text = ui_text("");
-    show_toggles();
-    ui_add(row, toggle.bold_buttons[0], toggle.italic_button, toggle.bold_buttons[1], toggle.text, 0);
-    ui_add(section, row, 0);
-    return section;
+static void toggles(Page* p, MimiNode page) {
+  p->bold = MIMI_TRUE;
+  p->italic = MIMI_FALSE;
+  MimiNode section = ui_section(page, "Toggle buttons");
+  MimiNode row = ui_row(section, MIMI_SPACING_MD);
+  p->bold_buttons[0] = mimiToggleButton(row, "Bold", ui_on(bold_toggled, p));
+  p->italic_button = mimiToggleButton(row, "Italic", ui_on(italic_toggled, p));
+  mimiSetIcon(p->italic_button, UI_ICON("italic", "format-text-italic-symbolic",
+                                        "format-text-italic", "\xEE\xA3\x9B"));
+  mimiSetIconOnly(p->italic_button, MIMI_TRUE);
+  p->bold_buttons[1] = mimiToggleButton(row, "Bold", ui_on(bold_toggled, p));
+  mimiSetButtonStyle(p->bold_buttons[1], MIMI_BUTTON_STYLE_BORDERLESS);
+  p->toggles_text = mimiText(row, "");
+  show_toggles(p);
 }
 
-#define BOOKMARK UI_ICON("bookmark.fill", "user-bookmarks-symbolic", "\xEE\xA2\xA4")
+#define BOOKMARK                                                   \
+  UI_ICON("bookmark.fill", "user-bookmarks-symbolic", "bookmarks", \
+          "\xEE\xA2\xA4")
 
-static uint32_t picked_text;
+static const struct {
+  const char* name;
+  uint8_t r, g, b;
+} colors[] = {{"Red", 0xe6, 0x3c, 0x3c},
+              {"Orange", 0xf0, 0x96, 0x1e},
+              {"Green", 0x32, 0xaa, 0x50},
+              {"Blue", 0x32, 0x78, 0xe6}};
 
-static void picked(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    if (event->kind != MITSUAMI_EVENT_KIND_CLICK)
-        return;
-    char text[64];
-    snprintf(text, sizeof text, "Bookmark: %s", (const char *)user);
-    ui_set_text(picked_text, MITSUAMI_TEXT_PROP_TEXT, text);
-}
+typedef struct {
+  Page* page;
+  const char* name;
+} Pick;
 
-static void icon_color(uint32_t id, uint32_t rgb)
-{
-    ui_check(mitsuami_set_color(id, MITSUAMI_COLOR_PROP_TEXT_COLOR, 9, (uint8_t)(rgb >> 16), (uint8_t)(rgb >> 8),
-                                (uint8_t)rgb, 255),
-             "colour");
+static void picked(void* user, MimiNode node,
+                   const MimiEventDataBaseHeader* event) {
+  (void)node;
+  const Pick* pick = user;
+  if (mimiEventAsClicked(event))
+    mimiSetTextf(pick->page->picked_text, MIMI_TEXT_PROPERTY_TEXT,
+                 "Bookmark: %s", pick->name);
 }
 
 /* A bookmark per colour, as a Git client's bookmark picker: the icon takes
    the colour, the rest of the button stays the platform's. */
-static uint32_t icon_colors(void)
-{
-    static const struct {
-        const char *name;
-        uint32_t rgb;
-    } colors[] = {{"Red", 0xe63c3c}, {"Orange", 0xf0961e}, {"Green", 0x32aa50}, {"Blue", 0x3278e6}};
-    uint32_t section = ui_section("Icon colours");
-    uint32_t row = ui_row(SP_SM);
-    for (size_t i = 0; i < UI_LEN(colors); i++) {
-        uint32_t button = ui_button(colors[i].name, picked, (void *)colors[i].name);
-        ui_set_text(button, MITSUAMI_TEXT_PROP_ICON, BOOKMARK);
-        ui_set_bool(button, MITSUAMI_BOOL_PROP_ICON_ONLY, true);
-        ui_set_enum(button, MITSUAMI_ENUM_PROP_BUTTON_STYLE, 2);
-        icon_color(button, colors[i].rgb);
-        ui_add(row, button, 0);
-    }
-    picked_text = ui_text("Bookmark: None");
-    ui_add(row, picked_text, 0);
-    uint32_t starred = ui_labelled(MITSUAMI_KIND_TOGGLE_BUTTON, "Bookmarked");
-    ui_set_text(starred, MITSUAMI_TEXT_PROP_ICON, BOOKMARK);
-    ui_set_bool(starred, MITSUAMI_BOOL_PROP_CHECKED, true);
-    icon_color(starred, 0xf0961e);
-    uint32_t starred_row = ui_row(SP_MD);
-    ui_add(starred_row, starred, 0);
-    ui_add(section, row, starred_row, 0);
-    return section;
+static void icon_colors(Page* p, MimiNode page, Pick* picks) {
+  MimiNode section = ui_section(page, "Icon colours");
+  MimiNode row = ui_row(section, MIMI_SPACING_SM);
+  for (size_t i = 0; i < UI_LEN(colors); i++) {
+    picks[i].page = p;
+    picks[i].name = colors[i].name;
+    MimiNode button = mimiButton(row, colors[i].name, ui_on(picked, &picks[i]));
+    mimiSetIcon(button, BOOKMARK);
+    mimiSetIconOnly(button, MIMI_TRUE);
+    mimiSetButtonStyle(button, MIMI_BUTTON_STYLE_BORDERLESS);
+    mimiSetTextColor(button,
+                     mimiColorRgba(colors[i].r, colors[i].g, colors[i].b, 255));
+  }
+  p->picked_text = mimiText(row, "Bookmark: None");
+  MimiNode starred =
+      mimiToggleButton(ui_row(section, MIMI_SPACING_MD), "Bookmarked");
+  mimiSetIcon(starred, BOOKMARK);
+  mimiSetChecked(starred, MIMI_TRUE);
+  mimiSetTextColor(starred, mimiColorRgba(0xf0, 0x96, 0x1e, 255));
 }
 
 /* The platform's own setting for a button, past what mitsuami's props
    say. It runs after the button's other props and again when they
    change, so it has to be idempotent. */
 #if defined(__APPLE__)
-static void tweak(void *user, void *native)
-{
-    (void)user;
-    /* NSControlSizeLarge: as macOS has buttons in sheets and onboarding. */
-    ((void (*)(void *, SEL, unsigned long))objc_msgSend)(native, sel_registerName("setControlSize:"), 3);
+static void tweak(MimiNode node, void* view, void* user) {
+  (void)node;
+  (void)user;
+  /* NSControlSizeLarge: as macOS has buttons in sheets and onboarding. */
+  ((void (*)(void*, SEL, unsigned long))objc_msgSend)(
+      view, sel_registerName("setControlSize:"), 3);
 }
-static const char *const about =
-    "AppKit: controlSize large makes a larger button, as macOS uses in sheets and onboarding.";
+#elif defined(SHOWCASE_KDE)
+/* `set` is the extension's setter, looked up when the page is built: a
+   tweak makes no mimi calls. */
+static void padding(MimiNode node, void* item, void* user) {
+  (void)node;
+  const PFN_mimiSetQtRealPropertyROP* set = user;
+  ui_check((*set)(item, "padding", 16.0), "padding");
+}
+#elif defined(_WIN32)
+/* `set` is the extension's setter, looked up when the page is built: a
+   tweak makes no mimi calls. */
+static void corner_radius(MimiNode node, void* element, void* user) {
+  (void)node;
+  const PFN_mimiSetWinUiPropertyROP* set = user;
+  ui_check((*set)(element, "CornerRadius", "16"), "CornerRadius");
+}
 #endif
 
-static uint32_t platform_option(void)
-{
-    uint32_t section = ui_section("A platform option");
-    uint32_t row = ui_row(SP_MD);
-    uint32_t plain = ui_button("Default", NULL, NULL);
-    ui_set_enum(plain, MITSUAMI_ENUM_PROP_BUTTON_ROLE, 1);
-    uint32_t tweaked = ui_button("Tweaked", NULL, NULL);
-    ui_set_enum(tweaked, MITSUAMI_ENUM_PROP_BUTTON_ROLE, 1);
+static void platform_option(PFN_mimiSetQtRealPropertyROP* qt,
+                            PFN_mimiSetWinUiPropertyROP* winui, MimiNode page) {
+  (void)qt;
+  (void)winui;
+  MimiNode section = ui_section(page, "A platform option");
+  MimiNode row = ui_row(section, MIMI_SPACING_MD);
+  MimiNode plain = mimiButton(row, "Default");
+  mimiSetButtonRole(plain, MIMI_BUTTON_ROLE_DEFAULT);
+  MimiNode tweaked = mimiButton(row, "Tweaked");
+  mimiSetButtonRole(tweaked, MIMI_BUTTON_ROLE_DEFAULT);
 #if defined(__APPLE__)
-    ui_check(mitsuami_set_native_tweak(tweaked, tweak, NULL), "native tweak");
+  const char* about =
+      ui_appkit_tweak(tweaked, tweak, NULL)
+          ? "AppKit: controlSize large makes a larger button, as macOS uses "
+            "in sheets and onboarding."
+          : "This port doesn't set it here.";
+#elif defined(_WIN32)
+  *winui =
+      (PFN_mimiSetWinUiPropertyROP)ui_proc(tweaked, "mimiSetWinUiPropertyROP");
+  const char* about =
+      *winui && ui_winui_tweak(tweaked, corner_radius, winui)
+          ? "WinUI: a CornerRadius of 16 rounds the button's ends."
+          : "This port doesn't set it here.";
+#elif defined(SHOWCASE_KDE)
+  *qt = (PFN_mimiSetQtRealPropertyROP)ui_proc(tweaked,
+                                              "mimiSetQtRealPropertyROP");
+  const char* about =
+      *qt && ui_qt_tweak(tweaked, padding, qt)
+          ? "Qt Quick: a padding of 16 puts more room around the caption."
+          : "This port doesn't set it here.";
 #else
-    const char *about = ui_gtk_add_class(tweaked, "circular") ? "GTK: the circular style class rounds the button's ends."
-                                                              : "This port sets it on GTK and macOS only.";
+  const char* about =
+      ui_gtk_add_class(tweaked, "circular")
+          ? "GTK: the circular style class rounds the button's ends."
+          : "This port doesn't set it here.";
 #endif
-    ui_add(row, plain, tweaked, 0);
-    ui_add(section, row, ui_caption(about), 0);
-    return section;
+  ui_caption(section, about);
 }
 
-uint32_t page_button(void)
-{
-    uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), suggested(), toggles(), icon_colors(), platform_option(), 0);
-    return page;
+/* The page's state, with what its handlers are given. */
+typedef struct {
+  Page page;
+  Did stashed, committed;
+  Pick picks[UI_LEN(colors)];
+  /* The platform option's Qt setter. */
+  PFN_mimiSetQtRealPropertyROP qt;
+  /* Its WinUI setter. */
+  PFN_mimiSetWinUiPropertyROP winui;
+} State;
+
+void page_button(Showcase* app, MimiNode parent) {
+  (void)app;
+  State* s = ui_new(sizeof *s);
+  MimiNode page = ui_page(parent, s, NULL);
+  s->stashed = (Did){&s->page, "Stashed"};
+  s->committed = (Did){&s->page, "Committed"};
+  gallery(page);
+  playground(&s->page, page);
+  suggested(&s->page, page, &s->stashed, &s->committed);
+  toggles(&s->page, page);
+  icon_colors(&s->page, page, s->picks);
+  platform_option(&s->qt, &s->winui, page);
 }

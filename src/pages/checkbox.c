@@ -2,166 +2,238 @@
    - unchecked, checked and mixed, then the same disabled;
    - a playground: its label, checked, mixed and enabled;
    - a box that checks the others, mixed while only some are.
-   - a raw platform setting: GTK's selection-mode style class. */
+   - a raw platform setting, through the platform's native tweak: GTK's
+     selection-mode style class, AppKit's box after its label, Qt Quick's
+     spacing, WinUI's corner radius (untested: only compiled). */
+
+#if defined(__APPLE__)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
+
+#include <mitsuami/mitsuami_rop_qt_native.h>
+#include <mitsuami/mitsuami_rop_winui_native.h>
 
 #include "pages.h"
-#include "ui.h"
 
-static uint32_t checkbox(const char *label, bool checked, bool mixed, bool enabled)
-{
-    uint32_t id = ui_labelled(MITSUAMI_KIND_CHECKBOX, label);
-    ui_set_bool(id, MITSUAMI_BOOL_PROP_CHECKED, checked);
-    ui_set_bool(id, MITSUAMI_BOOL_PROP_MIXED, mixed);
-    ui_set_bool(id, MITSUAMI_BOOL_PROP_ENABLED, enabled);
-    return id;
+static MimiNode checkbox(MimiNode parent, const char* label, MimiBool32 checked,
+                         MimiBool32 mixed, MimiBool32 enabled, void* on) {
+  MimiNode box = mimiCheckbox(parent, label, on);
+  mimiSetChecked(box, checked);
+  mimiSetMixed(box, mixed);
+  mimiSetEnabled(box, enabled);
+  return box;
 }
 
-static uint32_t states(bool enabled)
-{
-    uint32_t row = ui_row(SP_LG);
-    ui_add(row, checkbox("Unchecked", false, false, enabled), checkbox("Checked", true, false, enabled),
-           checkbox("Mixed", false, true, enabled), 0);
-    return row;
+static void states(MimiNode parent, MimiBool32 enabled) {
+  MimiNode row = ui_row(parent, MIMI_SPACING_LG);
+  checkbox(row, "Unchecked", MIMI_FALSE, MIMI_FALSE, enabled, NULL);
+  checkbox(row, "Checked", MIMI_TRUE, MIMI_FALSE, enabled, NULL);
+  checkbox(row, "Mixed", MIMI_FALSE, MIMI_TRUE, enabled, NULL);
 }
 
-static uint32_t gallery(void)
-{
-    uint32_t section = ui_section("States");
-    ui_add(section, states(true), states(false), 0);
-    return section;
+static void gallery(MimiNode page) {
+  MimiNode section = ui_section(page, "States");
+  states(section, MIMI_TRUE);
+  states(section, MIMI_FALSE);
 }
 
-static struct {
-    uint32_t box, last, checked, mixed;
-} play;
+typedef struct {
+  /* The playground's. */
+  MimiNode box, last, checked, mixed;
+  /* The fruit's. */
+  MimiBool32 on[3];
+  MimiNode all, boxes[3];
+  /* The platform option's Qt setter. */
+  PFN_mimiSetQtRealPropertyROP qt;
+  /* Its WinUI setter. */
+  PFN_mimiSetWinUiPropertyROP winui;
+} Page;
 
-enum { LABEL, CHECKED, MIXED, ENABLED, BOX };
-
-static void play_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    if (event->kind != MITSUAMI_EVENT_KIND_CHANGED)
-        return;
-    char text[256];
-    switch ((uintptr_t)user) {
-    case LABEL:
-        ui_set_text(play.box, MITSUAMI_TEXT_PROP_LABEL, ui_event_text(event, text, sizeof text));
-        break;
-    case CHECKED:
-        ui_set_bool(play.box, MITSUAMI_BOOL_PROP_CHECKED, event->flag);
-        break;
-    case MIXED:
-        ui_set_bool(play.box, MITSUAMI_BOOL_PROP_MIXED, event->flag);
-        break;
-    case ENABLED:
-        ui_set_bool(play.box, MITSUAMI_BOOL_PROP_ENABLED, event->flag);
-        break;
-    case BOX:
-        /* A click leaves the mixed state wherever the platform lands. */
-        ui_set_bool(play.box, MITSUAMI_BOOL_PROP_MIXED, false);
-        ui_set_bool(play.checked, MITSUAMI_BOOL_PROP_CHECKED, event->flag);
-        ui_set_bool(play.mixed, MITSUAMI_BOOL_PROP_CHECKED, false);
-        ui_set_text(play.last, MITSUAMI_TEXT_PROP_TEXT,
-                    event->flag ? "Last click checked it" : "Last click unchecked it");
-        break;
-    }
+static void label_changed(void* user, MimiNode node,
+                          const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataTextChanged* changed = mimiEventAsTextChanged(event);
+  if (changed) mimiSetLabel(p->box, changed->text);
 }
 
-static uint32_t switch_for(const char *label, bool on, uintptr_t which)
-{
-    uint32_t id = ui_labelled(MITSUAMI_KIND_SWITCH, label);
-    ui_set_bool(id, MITSUAMI_BOOL_PROP_CHECKED, on);
-    ui_on(id, play_event, (void *)which);
-    return id;
+static void checked_toggled(void* user, MimiNode node,
+                            const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (toggled) mimiSetChecked(p->box, toggled->checked);
 }
 
-static uint32_t playground(void)
-{
-    uint32_t section = ui_section("Try it");
-    uint32_t form = ui_form();
-    uint32_t label = ui_create(MITSUAMI_KIND_TEXT_INPUT);
-    ui_set_text(label, MITSUAMI_TEXT_PROP_A11Y_LABEL, "Label");
-    ui_set_text(label, MITSUAMI_TEXT_PROP_VALUE, "Show hidden files");
-    ui_on(label, play_event, (void *)LABEL);
-    play.checked = switch_for("Checked", false, CHECKED);
-    play.mixed = switch_for("Mixed", true, MIXED);
-    ui_add(form, ui_text("Label"), label, ui_text("Checked"), play.checked, ui_text("Mixed"), play.mixed,
-           ui_text("Enabled"), switch_for("Enabled", true, ENABLED), 0);
-
-    play.box = checkbox("Show hidden files", false, true, true);
-    ui_on(play.box, play_event, (void *)BOX);
-    play.last = ui_caption("Not clicked yet");
-    uint32_t row = ui_row(SP_MD);
-    ui_add(row, play.box, play.last, 0);
-    ui_add(section, form, row, 0);
-    return section;
+static void mixed_toggled(void* user, MimiNode node,
+                          const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (toggled) mimiSetMixed(p->box, toggled->checked);
 }
 
-static struct {
-    bool on[3];
-    uint32_t all, boxes[3];
-} fruit;
-
-static void show_fruit(void)
-{
-    bool all = fruit.on[0] && fruit.on[1] && fruit.on[2];
-    bool any = fruit.on[0] || fruit.on[1] || fruit.on[2];
-    ui_set_bool(fruit.all, MITSUAMI_BOOL_PROP_CHECKED, all);
-    ui_set_bool(fruit.all, MITSUAMI_BOOL_PROP_MIXED, any && !all);
-    for (size_t i = 0; i < 3; i++)
-        ui_set_bool(fruit.boxes[i], MITSUAMI_BOOL_PROP_CHECKED, fruit.on[i]);
+static void enabled_toggled(void* user, MimiNode node,
+                            const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (toggled) mimiSetEnabled(p->box, toggled->checked);
 }
 
-static void fruit_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    if (event->kind != MITSUAMI_EVENT_KIND_CHANGED)
-        return;
-    size_t which = (uintptr_t)user;
-    if (which == 3)
-        fruit.on[0] = fruit.on[1] = fruit.on[2] = event->flag;
-    else
-        fruit.on[which] = event->flag;
-    show_fruit();
+static void box_toggled(void* user, MimiNode node,
+                        const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (!toggled) return;
+  /* A click leaves the mixed state wherever the platform lands. */
+  mimiSetMixed(p->box, MIMI_FALSE);
+  mimiSetChecked(p->checked, toggled->checked);
+  mimiSetChecked(p->mixed, MIMI_FALSE);
+  mimiSetText(p->last, toggled->checked ? "Last click checked it"
+                                        : "Last click unchecked it");
 }
 
-static uint32_t select_all(void)
-{
-    static const char *const names[] = {"Apples", "Pears", "Plums"};
-    uint32_t section = ui_column(SP_SM);
-    ui_add(section, ui_heading("Select all"), 0);
-    fruit.all = ui_labelled(MITSUAMI_KIND_CHECKBOX, "All fruit");
-    ui_on(fruit.all, fruit_event, (void *)3);
-    uint32_t list = ui_column(SP_SM);
-    MitsuamiLength x = mitsuami_spacing(SP_XL), none = mitsuami_px(0);
-    ui_check(mitsuami_set_padding(list, none, x, none, x), "padding");
-    for (uintptr_t i = 0; i < 3; i++) {
-        fruit.on[i] = i == 0;
-        fruit.boxes[i] = ui_labelled(MITSUAMI_KIND_CHECKBOX, names[i]);
-        ui_on(fruit.boxes[i], fruit_event, (void *)i);
-        ui_add(list, fruit.boxes[i], 0);
-    }
-    show_fruit();
-    ui_add(section, fruit.all, list, 0);
-    return section;
+static MimiNode switch_for(MimiNode form, const char* label, MimiBool32 on,
+                           UiHandler handler, Page* p) {
+  mimiText(form, label);
+  MimiNode control = mimiSwitch(form, label, ui_on(handler, p));
+  mimiSetChecked(control, on);
+  return control;
 }
 
-static uint32_t platform_option(void)
-{
-    uint32_t section = ui_section("A platform option");
-    uint32_t row = ui_row(SP_LG);
-    uint32_t tweaked = checkbox("Tweaked", true, false, true);
-    bool gtk = ui_gtk_add_class(tweaked, "selection-mode");
-    ui_add(row, checkbox("Plain", true, false, true), tweaked, 0);
-    ui_add(section, row,
-           ui_caption(gtk ? "GTK: the selection-mode style class, which themes draw as a round check." : "This port sets it on GTK only; here it looks like the plain one."),
-           0);
-    return section;
+static void playground(Page* p, MimiNode page) {
+  MimiNode section = ui_section(page, "Try it");
+  MimiNode form = ui_form(section);
+  mimiText(form, "Label");
+  MimiNode label =
+      mimiTextInput(form, "Show hidden files", ui_on(label_changed, p));
+  mimiSetA11yLabel(label, "Label");
+  p->checked = switch_for(form, "Checked", MIMI_FALSE, checked_toggled, p);
+  p->mixed = switch_for(form, "Mixed", MIMI_TRUE, mixed_toggled, p);
+  switch_for(form, "Enabled", MIMI_TRUE, enabled_toggled, p);
+
+  MimiNode row = ui_row(section, MIMI_SPACING_MD);
+  p->box = checkbox(row, "Show hidden files", MIMI_FALSE, MIMI_TRUE, MIMI_TRUE,
+                    ui_on(box_toggled, p));
+  p->last = ui_caption(row, "Not clicked yet");
 }
 
-uint32_t page_checkbox(void)
-{
-    uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), select_all(), platform_option(), 0);
-    return page;
+static void show_fruit(Page* p) {
+  MimiBool32 all = p->on[0] && p->on[1] && p->on[2];
+  MimiBool32 any = p->on[0] || p->on[1] || p->on[2];
+  mimiSetChecked(p->all, all);
+  mimiSetMixed(p->all, any && !all);
+  for (size_t i = 0; i < 3; i++) mimiSetChecked(p->boxes[i], p->on[i]);
+}
+
+static void all_toggled(void* user, MimiNode node,
+                        const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (!toggled) return;
+  for (size_t i = 0; i < 3; i++) p->on[i] = toggled->checked;
+  show_fruit(p);
+}
+
+static void fruit_toggled(void* user, MimiNode node,
+                          const MimiEventDataBaseHeader* event) {
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (!toggled) return;
+  for (size_t i = 0; i < 3; i++)
+    if (p->boxes[i] == node) p->on[i] = toggled->checked;
+  show_fruit(p);
+}
+
+static void select_all(Page* p, MimiNode page) {
+  static const char* const names[] = {"Apples", "Pears", "Plums"};
+  MimiNode section = ui_column(page, MIMI_SPACING_SM);
+  ui_heading(section, "Select all");
+  p->all = mimiCheckbox(section, "All fruit", ui_on(all_toggled, p));
+  MimiEdges indent = {UI_PT(0), UI_SP(XL), UI_PT(0), UI_SP(XL)};
+  MimiNode list = mimiColumn(section, .gap = UI_SP(SM), .padding = indent);
+  for (size_t i = 0; i < 3; i++) {
+    p->on[i] = i == 0;
+    p->boxes[i] = mimiCheckbox(list, names[i], ui_on(fruit_toggled, p));
+  }
+  show_fruit(p);
+}
+
+#if defined(__APPLE__)
+static void trailing(MimiNode node, void* view, void* user) {
+  (void)node;
+  (void)user;
+  /* NSImageTrailing: the box after its label. */
+  ((void (*)(void*, SEL, unsigned long))objc_msgSend)(
+      view, sel_registerName("setImagePosition:"), 8);
+}
+#endif
+
+#if defined(SHOWCASE_KDE)
+/* `set` is the extension's setter, looked up when the page is built: a
+   tweak makes no mimi calls. */
+static void spacing(MimiNode node, void* item, void* user) {
+  (void)node;
+  const PFN_mimiSetQtRealPropertyROP* set = user;
+  ui_check((*set)(item, "spacing", 24.0), "spacing");
+}
+#elif defined(_WIN32)
+/* `set` is the extension's setter, looked up when the page is built: a
+   tweak makes no mimi calls. */
+static void corner_radius(MimiNode node, void* element, void* user) {
+  (void)node;
+  const PFN_mimiSetWinUiPropertyROP* set = user;
+  ui_check((*set)(element, "CornerRadius", "10"), "CornerRadius");
+}
+#endif
+
+static void platform_option(PFN_mimiSetQtRealPropertyROP* qt,
+                            PFN_mimiSetWinUiPropertyROP* winui, MimiNode page) {
+  (void)qt;
+  (void)winui;
+  MimiNode section = ui_section(page, "A platform option");
+  MimiNode row = ui_row(section, MIMI_SPACING_LG);
+  checkbox(row, "Plain", MIMI_TRUE, MIMI_FALSE, MIMI_TRUE, NULL);
+  MimiNode tweaked =
+      checkbox(row, "Tweaked", MIMI_TRUE, MIMI_FALSE, MIMI_TRUE, NULL);
+#if defined(__APPLE__)
+  const char* about =
+      ui_appkit_tweak(tweaked, trailing, NULL)
+          ? "AppKit: imagePosition trailing puts the box after its label."
+          : "This port doesn't set it here.";
+#elif defined(_WIN32)
+  *winui =
+      (PFN_mimiSetWinUiPropertyROP)ui_proc(tweaked, "mimiSetWinUiPropertyROP");
+  const char* about = *winui && ui_winui_tweak(tweaked, corner_radius, winui)
+                          ? "WinUI: a CornerRadius of 10 makes the box round."
+                          : "This port doesn't set it here.";
+#elif defined(SHOWCASE_KDE)
+  *qt = (PFN_mimiSetQtRealPropertyROP)ui_proc(tweaked,
+                                              "mimiSetQtRealPropertyROP");
+  const char* about = *qt && ui_qt_tweak(tweaked, spacing, qt)
+                          ? "Qt Quick: a spacing of 24 puts more room between "
+                            "the box and its label."
+                          : "This port doesn't set it here.";
+#else
+  const char* about =
+      ui_gtk_add_class(tweaked, "selection-mode")
+          ? "GTK: the selection-mode style class, which themes draw as a "
+            "round check."
+          : "This port doesn't set it here.";
+#endif
+  ui_caption(section, about);
+}
+
+void page_checkbox(Showcase* app, MimiNode parent) {
+  (void)app;
+  Page* p = ui_new(sizeof *p);
+  MimiNode page = ui_page(parent, p, NULL);
+  gallery(page);
+  playground(p, page);
+  select_all(p, page);
+  platform_option(&p->qt, &p->winui, page);
 }

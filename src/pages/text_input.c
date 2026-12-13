@@ -5,220 +5,324 @@
      what's typed isn't one, the message under it;
    - a playground: type, change the placeholder, say what it's for, make it
      read-only or turn it off, press Return to submit.
-   - a raw platform setting: a search icon in GTK's entry. */
+   - a raw platform setting, on the native field: a search icon in GTK's entry,
+     AppKit's field without its bezel, Qt Quick's maximumLength, WinUI's Header
+     (untested: only compiled). */
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "pages.h"
-#include "ui.h"
+#if defined(__APPLE__)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 
-static uint32_t field(const char *label, const char *value)
-{
-    uint32_t id = ui_create(MITSUAMI_KIND_TEXT_INPUT);
-    ui_set_text(id, MITSUAMI_TEXT_PROP_A11Y_LABEL, label);
-    if (value)
-        ui_set_text(id, MITSUAMI_TEXT_PROP_VALUE, value);
-    return id;
+#include <mitsuami/mitsuami_rop_qt_native.h>
+#include <mitsuami/mitsuami_rop_winui_native.h>
+
+#include "pages.h"
+
+/* Text of any length, kept in the page's state: freed with it. */
+static void keep(char** kept, const char* text) {
+  size_t size = strlen(text) + 1;
+  char* grown = realloc(*kept, size);
+  if (!grown) abort();
+  memcpy(grown, text, size);
+  *kept = grown;
 }
 
-static uint32_t gallery(void)
-{
-    uint32_t section = ui_section("Fields");
-    uint32_t form = ui_form();
-    uint32_t empty = field("Empty", NULL);
-    ui_set_text(empty, MITSUAMI_TEXT_PROP_PLACEHOLDER, "A placeholder");
-    /* Selectable and copyable, and read as usual. */
-    uint32_t read_only = field("Read-only", "ABCD-1234-EFGH");
-    ui_set_bool(read_only, MITSUAMI_BOOL_PROP_READ_ONLY, true);
-    uint32_t disabled = field("Disabled", "Can't edit this");
-    ui_set_bool(disabled, MITSUAMI_BOOL_PROP_ENABLED, false);
-    ui_add(form, ui_text("Empty"), empty, ui_text("With text"), field("With text", "Ada Lovelace"),
-           ui_text("Read-only"), read_only, ui_text("Disabled"), disabled, ui_text("Long"),
-           field("Long", "A line of text much longer than the field is wide, to scroll through"), 0);
-    ui_add(section, form, 0);
-    return section;
+static MimiNode field(MimiNode parent, const char* label, const char* value,
+                      void* on) {
+  MimiNode node = mimiTextInput(parent, value, on);
+  mimiSetA11yLabel(node, label);
+  return node;
+}
+
+static void gallery(MimiNode page) {
+  MimiNode section = ui_section(page, "Fields");
+  MimiNode form = ui_form(section);
+  mimiText(form, "Empty");
+  MimiNode empty = field(form, "Empty", NULL, NULL);
+  mimiSetPlaceholder(empty, "A placeholder");
+  mimiText(form, "With text");
+  field(form, "With text", "Ada Lovelace", NULL);
+  mimiText(form, "Read-only");
+  /* Selectable and copyable, and read as usual. */
+  MimiNode read_only = field(form, "Read-only", "ABCD-1234-EFGH", NULL);
+  mimiSetReadOnly(read_only, MIMI_TRUE);
+  mimiText(form, "Disabled");
+  MimiNode disabled = field(form, "Disabled", "Can't edit this", NULL);
+  mimiSetEnabled(disabled, MIMI_FALSE);
+  mimiText(form, "Long");
+  field(form, "Long",
+        "A line of text much longer than the field is wide, to scroll through",
+        NULL);
 }
 
 /* What's wrong with an email address, if anything: an empty field isn't
    wrong yet. */
-static const char *email_error(const char *text)
-{
-    const char *at = strchr(text, '@');
-    bool valid = at && at > text && strchr(at + 1, '.');
-    return *text && !valid ? "An email address has a name, an @ and a domain" : NULL;
+static const char* email_error(const char* text) {
+  const char* at = strchr(text, '@');
+  bool valid = at && at > text && strchr(at + 1, '.');
+  return *text && !valid ? "An email address has a name, an @ and a domain"
+                         : NULL;
 }
 
-static const char *port_error(const char *text)
-{
-    char *end;
-    long port = strtol(text, &end, 10);
-    bool valid = *end == '\0' && port > 0 && port <= 65535;
-    return *text && !valid ? "A port is a number from 1 to 65535" : NULL;
+/* As Rust's str::parse::<u16>: an optional +, then digits only, at most
+   65535; and a port isn't 0. */
+static const char* port_error(const char* text) {
+  const char* digit = text + (*text == '+');
+  bool valid = *digit != '\0';
+  unsigned long port = 0;
+  for (; valid && *digit; digit++) {
+    valid = *digit >= '0' && *digit <= '9';
+    port = port * 10 + (unsigned long)(*digit - '0');
+    valid = valid && port <= 65535;
+  }
+  valid = valid && port > 0;
+  return *text && !valid ? "A port is a number from 1 to 65535" : NULL;
 }
 
 typedef struct {
-    const char *(*check)(const char *);
-    uint32_t field, spacer, message;
+  const char* (*check)(const char*);
+  MimiNode field, spacer, message;
 } Checked;
 
-static Checked email, port;
-
 /* Marks the field and shows the message under it, while there's one. */
-static void check(Checked *c, const char *text)
-{
-    const char *error = c->check(text);
-    ui_set_text(c->field, MITSUAMI_TEXT_PROP_ERROR, error ? error : "");
-    ui_set_text(c->message, MITSUAMI_TEXT_PROP_TEXT, error ? error : "");
-    ui_check(mitsuami_set_hidden(c->spacer, !error), "hidden");
-    ui_check(mitsuami_set_hidden(c->message, !error), "hidden");
+static void check(Checked* c, const char* text) {
+  const char* error = c->check(text);
+  mimiSetError(c->field, error ? error : "");
+  mimiSetText(c->message, error ? error : "");
+  mimiSetHidden(c->spacer, !error);
+  mimiSetHidden(c->message, !error);
 }
 
-static void checked_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    char text[256];
-    if (event->kind == MITSUAMI_EVENT_KIND_CHANGED)
-        check(user, ui_event_text(event, text, sizeof text));
+static void checked_changed(void* user, MimiNode node,
+                            const MimiEventDataBaseHeader* event) {
+  (void)node;
+  const MimiEventDataTextChanged* changed = mimiEventAsTextChanged(event);
+  if (changed) check(user, changed->text);
 }
 
-static void checked_row(uint32_t form, Checked *c, const char *label, const char *placeholder, const char *value)
-{
-    c->field = field(label, value);
-    if (placeholder)
-        ui_set_text(c->field, MITSUAMI_TEXT_PROP_PLACEHOLDER, placeholder);
-    ui_on(c->field, checked_event, c);
-    c->spacer = ui_text("");
-    c->message = ui_caption("");
-    ui_add(form, ui_text(label), c->field, c->spacer, c->message, 0);
-    check(c, value ? value : "");
+static void checked_row(MimiNode form, Checked* c, const char* label,
+                        const char* placeholder, const char* value) {
+  mimiText(form, label);
+  c->field = field(form, label, value, ui_on(checked_changed, c));
+  if (placeholder) mimiSetPlaceholder(c->field, placeholder);
+  c->spacer = mimiText(form, "");
+  c->message = ui_caption(form, "");
+  check(c, value ? value : "");
 }
 
-static uint32_t checked(void)
-{
-    uint32_t section = ui_section("Checked");
-    uint32_t form = ui_form();
-    email.check = email_error;
-    port.check = port_error;
-    checked_row(form, &email, "Email", "name@example.com", NULL);
-    ui_set_enum(email.field, MITSUAMI_ENUM_PROP_INPUT_PURPOSE, 1);
-    checked_row(form, &port, "Port", NULL, "8080x");
-    ui_add(section, form, 0);
-    return section;
+static void checked(MimiNode page, Checked* email, Checked* port) {
+  MimiNode section = ui_section(page, "Checked");
+  MimiNode form = ui_form(section);
+  email->check = email_error;
+  port->check = port_error;
+  checked_row(form, email, "Email", "name@example.com", NULL);
+  mimiSetInputPurpose(email->field, MIMI_INPUT_PURPOSE_EMAIL);
+  checked_row(form, port, "Port", NULL, "8080x");
 }
 
-static struct {
-    uint32_t name, caption;
-    char text[256], submitted[256];
-    bool has_submitted;
-} play;
+typedef struct {
+  MimiNode name, caption;
+  /* What's typed, and what was last submitted (NULL until then). */
+  char *text, *submitted;
+} Play;
 
-enum { PLACEHOLDER, PURPOSE, READ_ONLY, ENABLED, NAME };
-
-static void show_typed(void)
-{
-    size_t chars = 0;
-    for (const unsigned char *p = (const unsigned char *)play.text; *p; p++)
-        chars += (*p & 0xc0) != 0x80;
-    char text[600];
-    if (play.has_submitted)
-        snprintf(text, sizeof text, "%zu characters; submitted \"%s\"", chars, play.submitted);
-    else
-        snprintf(text, sizeof text, "%zu characters; press Return to submit", chars);
-    ui_set_text(play.caption, MITSUAMI_TEXT_PROP_TEXT, text);
+static void show_typed(Play* p) {
+  unsigned long chars = 0;
+  for (const unsigned char* c = (const unsigned char*)p->text; *c; c++)
+    chars += (*c & 0xc0) != 0x80;
+  if (p->submitted)
+    mimiSetTextf(p->caption, MIMI_TEXT_PROPERTY_TEXT,
+                 "%lu characters; submitted \"%s\"", chars, p->submitted);
+  else
+    mimiSetTextf(p->caption, MIMI_TEXT_PROPERTY_TEXT,
+                 "%lu characters; press Return to submit", chars);
 }
 
-static void play_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    char text[256];
-    uintptr_t which = (uintptr_t)user;
-    if (which == NAME && event->kind == MITSUAMI_EVENT_KIND_SUBMIT) {
-        snprintf(play.submitted, sizeof play.submitted, "%s", play.text);
-        play.has_submitted = true;
-        show_typed();
-        return;
-    }
-    if (event->kind != MITSUAMI_EVENT_KIND_CHANGED)
-        return;
-    switch (which) {
-    case PLACEHOLDER:
-        ui_set_text(play.name, MITSUAMI_TEXT_PROP_PLACEHOLDER, ui_event_text(event, text, sizeof text));
-        break;
-    case PURPOSE:
-        ui_set_enum(play.name, MITSUAMI_ENUM_PROP_INPUT_PURPOSE, (uint32_t)event->index);
-        break;
-    case READ_ONLY:
-        ui_set_bool(play.name, MITSUAMI_BOOL_PROP_READ_ONLY, event->flag);
-        break;
-    case ENABLED:
-        ui_set_bool(play.name, MITSUAMI_BOOL_PROP_ENABLED, event->flag);
-        break;
-    case NAME:
-        ui_event_text(event, play.text, sizeof play.text);
-        show_typed();
-        break;
-    }
+static void placeholder_changed(void* user, MimiNode node,
+                                const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Play* p = user;
+  const MimiEventDataTextChanged* changed = mimiEventAsTextChanged(event);
+  if (changed) mimiSetPlaceholder(p->name, changed->text);
 }
 
-static uint32_t on(uint32_t id, uintptr_t which)
-{
-    ui_on(id, play_event, (void *)which);
-    return id;
+static void purpose_chosen(void* user, MimiNode node,
+                           const MimiEventDataBaseHeader* event) {
+  (void)node;
+  static const MimiInputPurpose purposes[] = {
+      MIMI_INPUT_PURPOSE_TEXT, MIMI_INPUT_PURPOSE_EMAIL, MIMI_INPUT_PURPOSE_URL,
+      MIMI_INPUT_PURPOSE_PHONE};
+  Play* p = user;
+  const MimiEventDataSelectionChanged* chosen =
+      mimiEventAsSelectionChanged(event);
+  if (chosen && chosen->index < UI_LEN(purposes))
+    mimiSetInputPurpose(p->name, purposes[chosen->index]);
 }
 
-static uint32_t playground(void)
-{
-    static const char *const purposes[] = {"Text", "Email", "URL", "Phone"};
-    play.text[0] = '\0';
-    play.has_submitted = false;
-    uint32_t section = ui_section("Try it");
-    uint32_t form = ui_form();
-    uint32_t purpose = on(ui_select("For", purposes, 4, 0), PURPOSE);
-    uint32_t purpose_row = ui_row(SP_NONE);
-    ui_add(purpose_row, purpose, 0);
-    uint32_t read_only = on(ui_labelled(MITSUAMI_KIND_SWITCH, "Read-only"), READ_ONLY);
-    uint32_t enabled = on(ui_labelled(MITSUAMI_KIND_SWITCH, "Enabled"), ENABLED);
-    ui_set_bool(enabled, MITSUAMI_BOOL_PROP_CHECKED, true);
-    play.name = on(field("Name", NULL), NAME);
-    ui_set_text(play.name, MITSUAMI_TEXT_PROP_PLACEHOLDER, "Your name");
-    ui_add(form, ui_text("Placeholder"), on(field("Placeholder", "Your name"), PLACEHOLDER), ui_text("For"),
-           purpose_row, ui_text("Read-only"), read_only, ui_text("Enabled"), enabled, ui_text("Name"), play.name,
-           0);
-    play.caption = ui_caption("");
-    show_typed();
-    ui_add(section, form, play.caption, 0);
-    return section;
+static void read_only_toggled(void* user, MimiNode node,
+                              const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Play* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (toggled) mimiSetReadOnly(p->name, toggled->checked);
 }
 
-static void search_icon(void *user, void *entry)
-{
-    (void)user;
-    void (*set_icon)(void *, int, const char *);
-    *(void **)&set_icon = ui_gtk_function("gtk_entry_set_icon_from_icon_name");
-    /* GTK_ENTRY_ICON_PRIMARY */
-    set_icon(entry, 0, "system-search-symbolic");
+static void enabled_toggled(void* user, MimiNode node,
+                            const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Play* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (toggled) mimiSetEnabled(p->name, toggled->checked);
 }
 
-static uint32_t platform_option(void)
-{
-    uint32_t section = ui_section("A platform option");
-    uint32_t plain = field("Plain", NULL);
-    ui_set_text(plain, MITSUAMI_TEXT_PROP_PLACEHOLDER, "Plain");
-    uint32_t tweaked = field("Tweaked", NULL);
-    ui_set_text(tweaked, MITSUAMI_TEXT_PROP_PLACEHOLDER, "Tweaked");
-    bool gtk = ui_gtk_function("gtk_entry_set_icon_from_icon_name") != NULL;
-    if (gtk)
-        ui_check(mitsuami_set_native_tweak(tweaked, search_icon, NULL), "native tweak");
-    ui_add(section, plain, tweaked,
-           ui_caption(gtk ? "GTK: an entry can show icons at either end; this one a search icon." : "This port sets it on GTK only."), 0);
-    return section;
+static void name_event(void* user, MimiNode node,
+                       const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Play* p = user;
+  const MimiEventDataTextChanged* changed = mimiEventAsTextChanged(event);
+  if (mimiEventAsSubmitted(event)) {
+    keep(&p->submitted, p->text);
+  } else if (changed) {
+    keep(&p->text, changed->text);
+  } else {
+    return;
+  }
+  show_typed(p);
 }
 
-uint32_t page_text_input(void)
-{
-    uint32_t page = ui_page();
-    ui_add(page, gallery(), checked(), playground(), platform_option(), 0);
-    return page;
+static void playground(Play* p, MimiNode page) {
+  static const char* const purposes[] = {"Text", "Email", "URL", "Phone"};
+  MimiNode section = ui_section(page, "Try it");
+  MimiNode form = ui_form(section);
+  mimiText(form, "Placeholder");
+  field(form, "Placeholder", "Your name", ui_on(placeholder_changed, p));
+  mimiText(form, "For");
+  MimiNode purpose =
+      mimiSelect(ui_row(form, MIMI_SPACING_NONE), ui_on(purpose_chosen, p));
+  mimiSetLabel(purpose, "For");
+  mimiSetOptions(purpose, UI_LEN(purposes), purposes);
+  mimiSetSelected(purpose, 0);
+  mimiText(form, "Read-only");
+  mimiSwitch(form, "Read-only", ui_on(read_only_toggled, p));
+  mimiText(form, "Enabled");
+  MimiNode enabled = mimiSwitch(form, "Enabled", ui_on(enabled_toggled, p));
+  mimiSetChecked(enabled, MIMI_TRUE);
+  mimiText(form, "Name");
+  p->name = field(form, "Name", NULL, ui_on(name_event, p));
+  mimiSetPlaceholder(p->name, "Your name");
+  keep(&p->text, "");
+  p->caption = ui_caption(section, "");
+  show_typed(p);
+}
+
+/* The platform's own setting for a field, past what mitsuami's props say.
+   It runs again when they change: setting the same again changes
+   nothing. */
+#if defined(__APPLE__)
+static void bezel_off(MimiNode node, void* field, void* user) {
+  (void)node;
+  (void)user;
+  ((void (*)(void*, SEL, BOOL))objc_msgSend)(
+      field, sel_registerName("setBezeled:"), NO);
+}
+#elif !defined(_WIN32) && !defined(SHOWCASE_KDE)
+static void search_icon(MimiNode node, void* entry, void* user) {
+  (void)node;
+  (void)user;
+  void (*set_icon)(void*, int, const char*);
+  *(void**)&set_icon = ui_gtk_function("gtk_entry_set_icon_from_icon_name");
+  /* GTK_ENTRY_ICON_PRIMARY */
+  if (set_icon) set_icon(entry, 0, "system-search-symbolic");
+}
+#endif
+
+#if defined(SHOWCASE_KDE)
+/* `set` is the extension's setter, looked up when the page is built: a
+   tweak makes no mimi calls. */
+static void max_length(MimiNode node, void* item, void* user) {
+  (void)node;
+  const PFN_mimiSetQtIntPropertyROP* set = user;
+  ui_check((*set)(item, "maximumLength", 8), "maximumLength");
+}
+#elif defined(_WIN32)
+/* `set` is the extension's setter, looked up when the page is built: a
+   tweak makes no mimi calls. */
+static void header(MimiNode node, void* element, void* user) {
+  (void)node;
+  const PFN_mimiSetWinUiPropertyROP* set = user;
+  ui_check((*set)(element, "Header", "Name"), "Header");
+}
+#endif
+
+static void platform_option(PFN_mimiSetQtIntPropertyROP* qt,
+                            PFN_mimiSetWinUiPropertyROP* winui, MimiNode page) {
+  (void)qt;
+  (void)winui;
+  MimiNode section = ui_section(page, "A platform option");
+  MimiNode plain = field(section, "Plain", NULL, NULL);
+  mimiSetPlaceholder(plain, "Plain");
+  MimiNode tweaked = field(section, "Tweaked", NULL, NULL);
+  mimiSetPlaceholder(tweaked, "Tweaked");
+#if defined(__APPLE__)
+  const char* about =
+      ui_appkit_tweak(tweaked, bezel_off, NULL)
+          ? "AppKit: bezeled off draws the field without its border, as "
+            "fields edited in place are."
+          : "This port doesn't set it here.";
+#elif defined(_WIN32)
+  *winui =
+      (PFN_mimiSetWinUiPropertyROP)ui_proc(tweaked, "mimiSetWinUiPropertyROP");
+  const char* about = *winui && ui_winui_tweak(tweaked, header, winui)
+                          ? "WinUI: Header draws a caption above the text box, "
+                            "WinUI's own way to label it."
+                          : "This port doesn't set it here.";
+#elif defined(SHOWCASE_KDE)
+  *qt =
+      (PFN_mimiSetQtIntPropertyROP)ui_proc(tweaked, "mimiSetQtIntPropertyROP");
+  const char* about = *qt && ui_qt_tweak(tweaked, max_length, qt)
+                          ? "Qt Quick: maximumLength stops the field at 8 "
+                            "characters: type to see."
+                          : "This port doesn't set it here.";
+#else
+  bool gtk = ui_gtk_function("gtk_entry_set_icon_from_icon_name") &&
+             ui_gtk_tweak(tweaked, search_icon, NULL);
+  const char* about = gtk ? "GTK: an entry can show icons at either end; "
+                            "this one a search icon."
+                          : "This port doesn't set it here.";
+#endif
+  ui_caption(section, about);
+}
+
+typedef struct {
+  Checked email, port;
+  Play play;
+  /* The platform option's Qt setter. */
+  PFN_mimiSetQtIntPropertyROP qt;
+  /* Its WinUI setter. */
+  PFN_mimiSetWinUiPropertyROP winui;
+} State;
+
+/* Frees the playground's text. */
+static void gone(void* user, MimiNode node,
+                 const MimiEventDataBaseHeader* event) {
+  (void)node;
+  (void)event;
+  State* s = user;
+  free(s->play.text);
+  free(s->play.submitted);
+}
+
+void page_text_input(Showcase* app, MimiNode parent) {
+  (void)app;
+  State* s = ui_new(sizeof *s);
+  MimiNode page = ui_page(parent, s, gone);
+  gallery(page);
+  checked(page, &s->email, &s->port);
+  playground(&s->play, page);
+  platform_option(&s->qt, &s->winui, page);
 }

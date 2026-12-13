@@ -3,7 +3,8 @@
 mitsuami's showcase (`examples/showcase` in mitsuami) written in C, on
 [libmitsuami](../libmitsuami). One window lists every example in its
 sidebar and shows the chosen one beside it. Each page is built from the C
-ABI alone, as the Rust page is built with mitsuami's builder.
+API alone, with libmitsuami's C helpers (`mitsuami_helpers.h`), as the
+Rust page is built with mitsuami's builder.
 
 ```sh
 cmake -S . -B build -G Ninja
@@ -15,13 +16,14 @@ CMake builds libmitsuami from a checkout beside this one. To use another
 checkout, pass `-DMITSUAMI_SOURCE_DIR=<path>`. Building needs what
 libmitsuami needs: Rust, and GTK 4 on Linux.
 
-When a page needed something the C ABI lacked, the ABI gained it: the
+When a page needed something the C API lacked, the API gained it: the
 showcase decided which parts of the API were added first.
 
 `scripts/capture.sh build/showcase <folder>` saves every page as a PNG.
 It runs on a private GTK Broadway display, so it's Linux only.
 `ctest` (from the build folder) builds every page that way and fails if
-one doesn't: a C ABI call that fails stops the showcase.
+one doesn't: a C API call that fails stops the showcase (its debug
+messenger aborts on any error).
 `scripts/check-memory.sh build/showcase` does the same under valgrind and
 fails on any memory error (minutes). `scripts/check-windows.sh` compiles
 every file for Windows with MinGW, for the `_WIN32` code nothing here
@@ -31,16 +33,25 @@ Built on Qt (`-DMITSUAMI_KDE=ON`), the same runs use Qt's offscreen
 platform instead: `scripts/capture.sh --qt build/showcase shots`, and
 `ctest` does that on its own.
 
-All 47 pages are ported. What each leaves out is at the top of its file.
-Their "A platform option" sections set GTK's own options through
-`mitsuami_set_native_tweak`, calling GTK functions the process already
-has (`ui_gtk_add_class`, `ui_gtk_set_int`, `ui_gtk_function`), so the
-showcase doesn't build against GTK. On macOS, Windows and with the Qt
-build, they say the port sets them on GTK only; the Button page also
-sets AppKit's. The GPU surface page draws a simpler scene than the Rust
-page's, a shader written for EGL and OpenGL ES on Wayland or X11 (it needs
-their development files; without them, and on macOS and Windows, it only
-says so).
+All 47 pages are ported, each doing what its Rust page does on every
+platform. Their "A platform option" sections set the platform's own
+options through its native tweak, as the Rust pages do: GTK's by calling
+GTK functions the process already has (`ui_gtk_add_class`,
+`ui_gtk_set_int`, `ui_gtk_function`), so the showcase doesn't build
+against GTK; AppKit's through the Objective-C runtime; Qt Quick's and
+WinUI's by property name, through the C API's
+`mimiSetQt*PropertyROP` and `mimiSetWinUiPropertyROP`. What a page does
+differently from its Rust page, if anything, is at the top of its file.
+
+The GPU surface page draws the Rust page's scene, `scene.wgsl` ported to
+GLSL (`src/pages/gpu_scene.glsl`; `scripts/gen-gpu-scene.py` writes
+`gpu_scene.h` from it), with OpenGL from a render thread: EGL on Wayland
+or X11, with GTK or Qt (it needs their development files; without them
+it only says so), WGL on Windows and an OpenGL 4.1 context on macOS.
+
+Only Linux has run, on GTK and on Qt. The Windows code compiles with
+MinGW; the macOS code has only been checked against stand-in Objective-C
+headers. Neither has run.
 
 `SHOWCASE_PAGE=<title>` opens the showcase on that page.
 `SHOWCASE_FOLDER=<folder>` starts the File icon page there instead of in

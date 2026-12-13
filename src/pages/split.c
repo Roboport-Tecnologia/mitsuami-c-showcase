@@ -10,106 +10,98 @@
    - The branches are a sidebar pane: on Windows, under tabs in the title
      bar, it's on the layer WinUI puts navigation on. */
 
-#include <stdio.h>
-
 #include "pages.h"
-#include "ui.h"
 
-static uint32_t secondary(const char *text)
-{
-    uint32_t id = ui_text(text);
-    ui_check(mitsuami_set_color(id, MITSUAMI_COLOR_PROP_TEXT_COLOR, 1, 0, 0, 0, 0), "colour");
-    return id;
+typedef struct {
+  MimiBool32 branches_shown;
+  MimiNode outer, branches, width, toggle;
+} State;
+
+static MimiNode secondary(MimiNode parent, const char* text) {
+  MimiNode node = mimiText(parent, text);
+  mimiSetTextColor(node,
+                   mimiColorSemantic(MIMI_SEMANTIC_COLOR_SECONDARY_LABEL));
+  return node;
 }
 
-static uint32_t pane(float min_width, float min_height)
-{
-    uint32_t id = ui_column(SP_NONE);
-    MitsuamiLength p = mitsuami_px(12);
-    ui_check(mitsuami_set_padding(id, p, p, p, p), "padding");
-    ui_check(mitsuami_set_min_size(id, min_width > 0 ? mitsuami_px(min_width) : mitsuami_auto(),
-                                   min_height > 0 ? mitsuami_px(min_height) : mitsuami_auto()),
-             "min size");
-    return id;
+static MimiNode pane(MimiNode split, float min_width, float min_height,
+                     float gap) {
+  return mimiColumn(
+      split, .gap = UI_PT(gap), .padding = mimiEdgesAll(UI_PT(12)),
+      .minWidth = min_width > 0 ? UI_PT(min_width) : (MimiLength){0},
+      .minHeight = min_height > 0 ? UI_PT(min_height) : (MimiLength){0});
 }
 
-static struct {
-    bool branches_shown;
-    uint32_t outer, branches, width, toggle;
-} split;
-
-static void show_width(double width)
-{
-    char text[32];
-    snprintf(text, sizeof text, "%.0f wide", width);
-    ui_set_text(split.width, MITSUAMI_TEXT_PROP_TEXT, text);
+static void show_width(State* s, double width) {
+  mimiSetTextf(s->width, MIMI_TEXT_PROPERTY_TEXT, "%.0f wide", width);
 }
 
-enum { MOVED, RESET, TOGGLE };
-
-static void split_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    switch ((uintptr_t)user) {
-    case MOVED:
-        if (event->kind == MITSUAMI_EVENT_KIND_CHANGED)
-            show_width(event->number);
-        break;
-    case RESET:
-        if (event->kind != MITSUAMI_EVENT_KIND_CLICK)
-            break;
-        ui_set_number(split.outer, MITSUAMI_NUMBER_PROP_NUMBER, 220);
-        show_width(220);
-        break;
-    case TOGGLE:
-        if (event->kind != MITSUAMI_EVENT_KIND_CLICK)
-            break;
-        split.branches_shown = !split.branches_shown;
-        ui_check(mitsuami_set_hidden(split.branches, !split.branches_shown), "hidden");
-        ui_set_text(split.toggle, MITSUAMI_TEXT_PROP_LABEL, split.branches_shown ? "Hide Branches" : "Show Branches");
-        break;
-    }
+static void moved(void* user, MimiNode node,
+                  const MimiEventDataBaseHeader* event) {
+  (void)node;
+  const MimiEventDataNumberChanged* changed = mimiEventAsNumberChanged(event);
+  if (changed) show_width(user, changed->value);
 }
 
-uint32_t page_split(void)
-{
-    split.branches_shown = true;
-    split.outer = ui_create(MITSUAMI_KIND_SPLIT);
-    ui_set_number(split.outer, MITSUAMI_NUMBER_PROP_NUMBER, 220);
-    ui_check(mitsuami_set_grow(split.outer, 1), "grow");
-    ui_on(split.outer, split_event, (void *)MOVED);
+static void reset(void* user, MimiNode node,
+                  const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  if (!mimiEventAsClicked(event)) return;
+  mimiSetValueNumber(s->outer, 220);
+  show_width(s, 220);
+}
 
-    split.branches = pane(160, 0);
-    ui_check(mitsuami_set_gap(split.branches, mitsuami_px(6)), "gap");
-    ui_set_bool(split.branches, MITSUAMI_BOOL_PROP_SIDEBAR_PANE, true);
-    uint32_t heading = ui_caption("LOCAL BRANCHES");
-    ui_check(mitsuami_set_color(heading, MITSUAMI_COLOR_PROP_TEXT_COLOR, 1, 0, 0, 0, 0), "colour");
-    split.width = secondary("");
-    show_width(220);
-    uint32_t reset_row = ui_row(SP_NONE);
-    ui_add(reset_row, ui_button("Reset", split_event, (void *)RESET), 0);
-    ui_add(split.branches, heading, ui_text("main"), ui_text("feature/split"), split.width, reset_row, 0);
+static void toggled(void* user, MimiNode node,
+                    const MimiEventDataBaseHeader* event) {
+  (void)node;
+  State* s = user;
+  if (!mimiEventAsClicked(event)) return;
+  s->branches_shown = !s->branches_shown;
+  mimiSetHidden(s->branches, !s->branches_shown);
+  mimiSetLabel(s->toggle,
+               s->branches_shown ? "Hide Branches" : "Show Branches");
+}
 
-    uint32_t inner = ui_create(MITSUAMI_KIND_SPLIT);
-    ui_set_enum(inner, MITSUAMI_ENUM_PROP_ORIENTATION, 1);
-    ui_set_number(inner, MITSUAMI_NUMBER_PROP_NUMBER, 260);
-    ui_check(mitsuami_set_min_size(inner, mitsuami_px(200), mitsuami_auto()), "min size");
-    uint32_t history = pane(0, 80);
-    ui_check(mitsuami_set_gap(history, mitsuami_px(6)), "gap");
-    split.toggle = ui_button("Hide Branches", split_event, (void *)TOGGLE);
-    uint32_t toggle_row = ui_row(SP_NONE);
-    ui_add(toggle_row, split.toggle, 0);
-    ui_add(history, toggle_row, ui_text("Add splits"), ui_text("Colour buttons' and toggle buttons' icons"),
-           ui_text("Send every node's first frame"), 0);
-    uint32_t details = pane(0, 80);
-    ui_add(details, secondary("Commit 54b9153"), 0);
-    ui_add(inner, history, details, 0);
-    ui_add(split.outer, split.branches, inner, 0);
+void page_split(Showcase* app, MimiNode parent) {
+  (void)app;
+  State* s = ui_new(sizeof *s);
+  s->branches_shown = MIMI_TRUE;
+  /* The split fills the page, at least as tall as the window has room
+     for, as the Rust page's does. */
+  MimiNode page = ui_page(parent, s, NULL);
+  MimiLayoutInfo layout = {.type = MIMI_TYPE_LAYOUT_INFO,
+                           .mask = MIMI_LAYOUT_GAP_BIT |
+                                   MIMI_LAYOUT_PADDING_BIT |
+                                   MIMI_LAYOUT_GROW_BIT,
+                           .gap = UI_PT(0),
+                           .padding = mimiEdgesAll(UI_PT(0)),
+                           .grow = 1};
+  mimiSetLayout(page, &layout);
 
-    /* The split fills the page, at least as tall as the window has room
-       for, as the Rust page's does. */
-    uint32_t page = ui_column(SP_NONE);
-    ui_check(mitsuami_set_min_size(page, mitsuami_auto(), mitsuami_px(560)), "min size");
-    ui_add(page, split.outer, 0);
-    return page;
+  s->outer = mimiSplit(page, ui_on(moved, s), .grow = 1);
+  mimiSetValueNumber(s->outer, 220);
+
+  s->branches = pane(s->outer, 160, 0, 6);
+  mimiSetSidebarPane(s->branches, MIMI_TRUE);
+  MimiNode heading = ui_caption(s->branches, "LOCAL BRANCHES");
+  mimiSetTextColor(heading,
+                   mimiColorSemantic(MIMI_SEMANTIC_COLOR_SECONDARY_LABEL));
+  mimiText(s->branches, "main");
+  mimiText(s->branches, "feature/split");
+  s->width = secondary(s->branches, "");
+  show_width(s, 220);
+  mimiButton(ui_row(s->branches, MIMI_SPACING_NONE), "Reset", ui_on(reset, s));
+
+  MimiNode inner = mimiSplit(s->outer, .minWidth = UI_PT(200));
+  mimiSetOrientation(inner, MIMI_ORIENTATION_VERTICAL);
+  mimiSetValueNumber(inner, 260);
+  MimiNode history = pane(inner, 0, 80, 6);
+  s->toggle = mimiButton(ui_row(history, MIMI_SPACING_NONE), "Hide Branches",
+                         ui_on(toggled, s));
+  mimiText(history, "Add splits");
+  mimiText(history, "Colour buttons' and toggle buttons' icons");
+  mimiText(history, "Send every node's first frame");
+  MimiNode details = pane(inner, 0, 80, 0);
+  secondary(details, "Commit 54b9153");
 }

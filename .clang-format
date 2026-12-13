@@ -1,0 +1,3 @@
+# Google's style, as clang-format ships it, as mitsuami's and libmitsuami's C is
+# laid out.
+BasedOnStyle: Google

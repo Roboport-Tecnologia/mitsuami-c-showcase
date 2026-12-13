@@ -9,235 +9,254 @@
    The menus go when the page is left. */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "pages.h"
-#include "ui.h"
 
 #define DEPTH 4
-#define HISTORY 64
+
+/* The folders in a folder, by its depth. */
+static const char* const levels[][3] = {{"Documents", "Music", "Pictures"},
+                                        {"2025", "2026", NULL},
+                                        {"Spring", "Autumn", NULL}};
 
 typedef struct {
-    char names[DEPTH][16];
-    size_t depth;
+  char names[DEPTH][16];
+  size_t depth;
 } Path;
 
-static struct {
-    Path path, back[HISTORY], forward[HISTORY], trashed[HISTORY];
-    size_t back_count, forward_count, trashed_count;
-    char selected[16];
-    uint32_t title, list, log;
-} browser;
+/* A list of paths that grows as needed: the history, the trashed. */
+typedef struct {
+  Path* items;
+  size_t count, capacity;
+} Paths;
 
-/* The folders in a folder, by depth. */
-static size_t folders(const Path *path, const char **out)
-{
-    static const char *const levels[][3] = {{"Documents", "Music", "Pictures"}, {"2025", "2026", NULL},
-                                            {"Spring", "Autumn", NULL}};
-    size_t n = 0;
-    for (size_t i = 0; path->depth < 3 && i < 3 && levels[path->depth][i]; i++)
-        out[n++] = levels[path->depth][i];
-    return n;
+static void push(Paths* paths, const Path* path) {
+  if (paths->count == paths->capacity) {
+    paths->capacity = paths->capacity ? paths->capacity * 2 : 16;
+    paths->items =
+        realloc(paths->items, paths->capacity * sizeof *paths->items);
+    if (!paths->items) abort();
+  }
+  paths->items[paths->count++] = *path;
 }
 
-static bool same(const Path *a, const Path *b)
-{
-    if (a->depth != b->depth)
-        return false;
-    for (size_t i = 0; i < a->depth; i++)
-        if (strcmp(a->names[i], b->names[i]) != 0)
-            return false;
-    return true;
+static Path pop(Paths* paths) { return paths->items[--paths->count]; }
+
+typedef struct {
+  MimiInstance instance;
+  MimiNode window;
+  Path path;
+  Paths back, forward, trashed;
+  char selected[16];
+  MimiNode title, list, log;
+} Page;
+
+/* A folder's row: its depth and its place in its folder. Its name follows
+   from both, so a row keeps its key across folders only where it keeps
+   its name. */
+static MimiRowKey key_of(size_t depth, size_t index) {
+  return depth * 16 + index + 1;
 }
 
-static Path child(const Path *path, const char *name)
-{
-    Path to = *path;
-    if (to.depth < DEPTH)
-        snprintf(to.names[to.depth++], sizeof to.names[0], "%s", name);
-    return to;
+static const char* name_of(MimiRowKey key) {
+  size_t depth = (size_t)(key - 1) / 16, index = (size_t)(key - 1) % 16;
+  if (key < 1 || depth >= UI_LEN(levels) || index >= UI_LEN(levels[0]))
+    return NULL;
+  return levels[depth][index];
+}
+
+static MimiBool32 same(const Path* a, const Path* b) {
+  if (a->depth != b->depth) return MIMI_FALSE;
+  for (size_t i = 0; i < a->depth; i++)
+    if (strcmp(a->names[i], b->names[i]) != 0) return MIMI_FALSE;
+  return MIMI_TRUE;
+}
+
+static Path child(const Path* path, const char* name) {
+  Path to = *path;
+  if (to.depth < DEPTH)
+    snprintf(to.names[to.depth++], sizeof to.names[0], "%s", name);
+  return to;
 }
 
 enum { OPEN = 1, TRASH, RENAME, BACK, FORWARD, UP, HOME };
 
-static MitsuamiShortcut shortcut(uint32_t key, uint32_t ch, bool primary, bool shift, bool alt)
-{
-    MitsuamiShortcut s = {key, ch, primary, shift, alt};
-    return s;
-}
-
-static MitsuamiMenuEntry with_key(MitsuamiMenuEntry entry, MitsuamiShortcut key)
-{
-    entry.has_shortcut = true;
-    entry.shortcut = key;
-    return entry;
-}
-
-static void chosen(void *user, uint32_t id);
-
 /* The window's menus, as the browser's state has them. */
-static void set_menus(void)
-{
-    bool some = browser.selected[0] != '\0', deep = browser.path.depth > 0;
+static void set_menus(Page* p) {
+  MimiBool32 none = p->selected[0] == '\0', top = p->path.depth == 0;
 #if defined(__APPLE__)
-    MitsuamiShortcut back = shortcut(0, '[', true, false, false), forward = shortcut(0, ']', true, false, false),
-                     up = shortcut(6, 0, true, false, false), home = shortcut(0, 'h', true, true, false),
-                     trash = shortcut(4, 0, true, false, false);
-    MitsuamiMenuEntry rename = ui_item_with(RENAME, "Rename\xE2\x80\xA6", some, 0);
+  const MimiShortcutModifierFlags primary = MIMI_SHORTCUT_MODIFIER_PRIMARY_BIT;
+  MimiShortcut back = {MIMI_KEY_CHARACTER, '[', primary},
+               forward = {MIMI_KEY_CHARACTER, ']', primary},
+               up = {MIMI_KEY_UP, 0, primary},
+               home = {MIMI_KEY_CHARACTER, 'h',
+                       primary | MIMI_SHORTCUT_MODIFIER_SHIFT_BIT},
+               trash = {MIMI_KEY_BACKSPACE, 0, primary}, rename = {0, 0, 0};
 #else
-    MitsuamiShortcut back = shortcut(8, 0, false, false, true), forward = shortcut(9, 0, false, false, true),
-                     up = shortcut(6, 0, false, false, true), home = shortcut(10, 0, false, false, true),
-                     trash = shortcut(5, 0, false, false, false);
-    MitsuamiMenuEntry rename =
-        with_key(ui_item_with(RENAME, "Rename\xE2\x80\xA6", some, 0), shortcut(14, 2, false, false, false));
+  const MimiShortcutModifierFlags alt = MIMI_SHORTCUT_MODIFIER_ALT_BIT;
+  MimiShortcut back = {MIMI_KEY_LEFT, 0, alt},
+               forward = {MIMI_KEY_RIGHT, 0, alt}, up = {MIMI_KEY_UP, 0, alt},
+               home = {MIMI_KEY_HOME, 0, alt}, trash = {MIMI_KEY_DELETE, 0, 0},
+               rename = {MIMI_KEY_FUNCTION, 2, 0};
 #endif
-    MitsuamiMenuEntry menus[] = {
-        ui_submenu("File"),
-        ui_item_with(OPEN, "Open", some, 0),
-        with_key(ui_item_with(TRASH, "Move to Trash", some, 0), trash),
-        rename,
-        ui_submenu_end(),
-        ui_submenu("Go"),
-        with_key(ui_item_with(BACK, "Back", browser.back_count > 0, 0), back),
-        with_key(ui_item_with(FORWARD, "Forward", browser.forward_count > 0, 0), forward),
-        with_key(ui_item_with(UP, "Enclosing Folder", deep, 0), up),
-        ui_separator(),
-        with_key(ui_item_with(HOME, "Home", deep, 0), home),
-        ui_submenu_end(),
-    };
-    ui_check(mitsuami_set_window_menu_bar(showcase_window(), menus, UI_LEN(menus), chosen, NULL), "menu bar");
+  MimiMenuItem menus[] = {
+      MIMI_MENU_SUBMENU("File"),
+      MIMI_MENU_ITEM(OPEN, "Open", .disabled = none),
+      MIMI_MENU_ITEM(TRASH, "Move to Trash", .shortcut = trash,
+                     .disabled = none),
+      MIMI_MENU_ITEM(RENAME, "Rename\xE2\x80\xA6", .shortcut = rename,
+                     .disabled = none),
+      MIMI_MENU_SUBMENU_END,
+      MIMI_MENU_SUBMENU("Go"),
+      MIMI_MENU_ITEM(BACK, "Back", .shortcut = back,
+                     .disabled = p->back.count == 0),
+      MIMI_MENU_ITEM(FORWARD, "Forward", .shortcut = forward,
+                     .disabled = p->forward.count == 0),
+      MIMI_MENU_ITEM(UP, "Enclosing Folder", .shortcut = up, .disabled = top),
+      MIMI_MENU_SEPARATOR,
+      MIMI_MENU_ITEM(HOME, "Home", .shortcut = home, .disabled = top),
+      MIMI_MENU_SUBMENU_END,
+  };
+  ui_check(mimiSetMenuBar(p->instance, p->window, UI_LEN(menus), menus),
+           "menu bar");
 }
 
-static void show(void)
-{
-    const char *shown[3], *all[3];
-    size_t n = 0, count = folders(&browser.path, all);
-    for (size_t i = 0; i < count; i++) {
-        Path item = child(&browser.path, all[i]);
-        bool gone = false;
-        for (size_t t = 0; t < browser.trashed_count; t++)
-            gone |= same(&item, &browser.trashed[t]);
-        if (!gone)
-            shown[n++] = all[i];
-    }
-    ui_list_set_keys(browser.list, shown, n);
-    char title[128] = "Home";
-    for (size_t i = 0; i < browser.path.depth; i++) {
-        strncat(title, " \xE2\x80\xBA ", sizeof title - strlen(title) - 1);
-        strncat(title, browser.path.names[i], sizeof title - strlen(title) - 1);
-    }
-    ui_set_text(browser.title, MITSUAMI_TEXT_PROP_TEXT, title);
-    set_menus();
+static void show(Page* p) {
+  MimiRowKey keys[UI_LEN(levels[0])];
+  uint32_t n = 0;
+  for (size_t i = 0; p->path.depth < UI_LEN(levels) && i < UI_LEN(keys) &&
+                     levels[p->path.depth][i];
+       i++) {
+    Path item = child(&p->path, levels[p->path.depth][i]);
+    MimiBool32 gone = MIMI_FALSE;
+    for (size_t t = 0; t < p->trashed.count; t++)
+      gone |= same(&item, &p->trashed.items[t]);
+    if (!gone) keys[n++] = key_of(p->path.depth, i);
+  }
+  ui_check(mimiSetRows(p->list, n, keys), "rows");
+  char title[128] = "Home";
+  for (size_t i = 0; i < p->path.depth; i++) {
+    strncat(title, " \xE2\x80\xBA ", sizeof title - strlen(title) - 1);
+    strncat(title, p->path.names[i], sizeof title - strlen(title) - 1);
+  }
+  mimiSetText(p->title, title);
+  set_menus(p);
 }
 
-static void go(Path to)
-{
-    if (browser.back_count < HISTORY)
-        browser.back[browser.back_count++] = browser.path;
-    browser.forward_count = 0;
-    browser.path = to;
-    browser.selected[0] = '\0';
-    ui_check(mitsuami_list_set_selected(browser.list, NULL, 0), "selection");
+static void deselect(Page* p) {
+  p->selected[0] = '\0';
+  ui_check(mimiSetRowSelection(p->list, 0, NULL), "selection");
 }
 
-static void chosen(void *user, uint32_t id)
-{
-    (void)user;
-    char text[64];
-    switch (id) {
+static void go(Page* p, Path to) {
+  push(&p->back, &p->path);
+  p->forward.count = 0;
+  p->path = to;
+  deselect(p);
+}
+
+static void chosen(Page* p, uint32_t id) {
+  switch (id) {
     case OPEN:
-        if (browser.selected[0])
-            go(child(&browser.path, browser.selected));
-        break;
+      if (p->selected[0]) go(p, child(&p->path, p->selected));
+      break;
     case TRASH:
-        if (browser.selected[0] && browser.trashed_count < HISTORY)
-            browser.trashed[browser.trashed_count++] = child(&browser.path, browser.selected);
-        browser.selected[0] = '\0';
-        ui_check(mitsuami_list_set_selected(browser.list, NULL, 0), "selection");
-        ui_set_text(browser.log, MITSUAMI_TEXT_PROP_TEXT, "Moved to the Trash.");
-        break;
+      if (p->selected[0]) {
+        Path item = child(&p->path, p->selected);
+        push(&p->trashed, &item);
+      }
+      deselect(p);
+      mimiSetText(p->log, "Moved to the Trash.");
+      break;
     case RENAME:
-        snprintf(text, sizeof text, "Rename %s.", browser.selected);
-        ui_set_text(browser.log, MITSUAMI_TEXT_PROP_TEXT, text);
-        break;
+      mimiSetTextf(p->log, MIMI_TEXT_PROPERTY_TEXT, "Rename %s.", p->selected);
+      break;
     case BACK:
-        if (!browser.back_count)
-            break;
-        browser.forward[browser.forward_count++] = browser.path;
-        browser.path = browser.back[--browser.back_count];
-        break;
+      if (!p->back.count) break;
+      push(&p->forward, &p->path);
+      p->path = pop(&p->back);
+      break;
     case FORWARD:
-        if (!browser.forward_count)
-            break;
-        browser.back[browser.back_count++] = browser.path;
-        browser.path = browser.forward[--browser.forward_count];
-        break;
+      if (!p->forward.count) break;
+      push(&p->back, &p->path);
+      p->path = pop(&p->forward);
+      break;
     case UP:
-        if (browser.path.depth) {
-            Path to = browser.path;
-            to.depth--;
-            go(to);
-        }
-        break;
+      if (p->path.depth) {
+        Path to = p->path;
+        to.depth--;
+        go(p, to);
+      }
+      break;
     case HOME:
-        if (browser.path.depth) {
-            Path home;
-            memset(&home, 0, sizeof home);
-            go(home);
-        }
-        break;
-    }
-    show();
+      if (p->path.depth) go(p, (Path){{{0}}, 0});
+      break;
+  }
+  show(p);
 }
 
-static uint32_t folder_row(void *user, uint32_t list, const char *key)
-{
-    (void)user;
-    (void)list;
-    uint32_t row = ui_row(SP_NONE);
-    MitsuamiLength x = mitsuami_spacing(SP_MD), y = mitsuami_spacing(SP_XS);
-    ui_check(mitsuami_set_padding(row, y, x, y, x), "padding");
-    ui_add(row, ui_text(key), 0);
-    return row;
+/* The window's events, while the page is shown: its menu bar's. */
+static void window_event(void* user, MimiNode node,
+                         const MimiEventDataBaseHeader* event) {
+  (void)node;
+  const MimiEventDataMenuItemChosen* item = mimiEventAsMenuItemChosen(event);
+  if (item && item->menu == MIMI_MENU_TARGET_MENU_BAR)
+    chosen(user, item->itemId);
 }
 
-static void selection_changed(void *user, uint32_t list)
-{
-    (void)user;
-    const uint8_t *key;
-    size_t len = mitsuami_list_selected_count(list) ? mitsuami_list_selected_key(list, 0, &key) : 0;
-    snprintf(browser.selected, sizeof browser.selected, "%.*s", (int)len, len ? (const char *)key : "");
-    set_menus();
+static void list_event(void* user, MimiNode node,
+                       const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataRowSelectionChanged* changed =
+      mimiEventAsRowSelectionChanged(event);
+  const MimiEventDataRowActivated* activated = mimiEventAsRowActivated(event);
+  if (changed) {
+    const char* name = changed->rowCount ? name_of(changed->rows[0]) : NULL;
+    snprintf(p->selected, sizeof p->selected, "%s", name ? name : "");
+    set_menus(p);
+  } else if (activated && name_of(activated->row)) {
+    go(p, child(&p->path, name_of(activated->row)));
+    show(p);
+  }
 }
 
-static void activated(void *user, uint32_t list, const char *key)
-{
-    (void)user;
-    (void)list;
-    go(child(&browser.path, key));
-    show();
+static void folder_row(MimiNode list, MimiNode row, MimiRowKey key,
+                       void* userData) {
+  (void)list;
+  (void)userData;
+  const char* name = name_of(key);
+  if (!name) return;
+  MimiEdges padding = {UI_SP(XS), UI_SP(MD), UI_SP(XS), UI_SP(MD)};
+  mimiText(mimiRow(row, .padding = padding), name);
 }
 
-static const UiList list_spec = {folder_row, selection_changed, activated, NULL};
-
-static void leave(void)
-{
-    ui_check(mitsuami_set_window_menu_bar(showcase_window(), NULL, 0, chosen, NULL), "menu bar");
+/* The window's menus go with the page, and its lists with its state. */
+static void gone(void* user, MimiNode node,
+                 const MimiEventDataBaseHeader* event) {
+  (void)node;
+  (void)event;
+  Page* p = user;
+  ui_check(mimiSetMenuBar(p->instance, p->window, 0, NULL), "menu bar");
+  free(p->back.items);
+  free(p->forward.items);
+  free(p->trashed.items);
 }
 
-uint32_t page_shortcuts(void)
-{
-    memset(&browser, 0, sizeof browser);
-    showcase_on_leave(leave);
-    uint32_t page = ui_column(SP_MD);
-    ui_padding(page, SP_XL);
-    browser.title = ui_heading("");
-    browser.list = ui_list(&list_spec);
-    ui_set_text(browser.list, MITSUAMI_TEXT_PROP_A11Y_LABEL, "Folders");
-    ui_check(mitsuami_set_size(browser.list, mitsuami_auto(), mitsuami_px(160)), "size");
-    browser.log = ui_text("Nothing chosen yet.");
-    ui_set_text(browser.log, MITSUAMI_TEXT_PROP_TEST_ID, "log");
-    show();
-    ui_add(page, browser.title, browser.list, browser.log, 0);
-    return page;
+void page_shortcuts(Showcase* app, MimiNode parent) {
+  Page* p = ui_new(sizeof *p);
+  MimiNode page = ui_page(parent, p, gone);
+  p->instance = ui_instance(page);
+  p->window = showcase_window(app);
+  showcase_listen(app, window_event, p);
+  MimiNode column = ui_column(page, MIMI_SPACING_MD);
+  p->title = ui_heading(column, "");
+  p->list = mimiList(column, ui_on(list_event, p), .pfnBuildRow = folder_row,
+                     .height = UI_PT(160));
+  mimiSetA11yLabel(p->list, "Folders");
+  p->log = mimiText(column, "Nothing chosen yet.");
+  mimiSetTestId(p->log, "log");
+  show(p);
 }

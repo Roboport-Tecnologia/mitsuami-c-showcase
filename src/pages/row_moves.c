@@ -9,258 +9,290 @@
    - Repositories in a group are indented as the platform indents a tree's
      levels.
    - Dragging isn't reachable from the keyboard or a screen reader, so Move
-     Up and Move Down move the selected songs too. */
+     Up and Move Down move the selected songs too.
+   - Rows don't animate in on WinUI (MIMI_ROWS_CREATE_NO_ROW_ANIMATIONS_BIT,
+     Rust's winui::without_item_animations), so a moved row just takes its
+     place. */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "pages.h"
-#include "ui.h"
 
-static const char *const group_names[] = {"Work", "Personal"};
+static const char* const group_names[] = {"Work", "Personal"};
+static const char* const repo_names[] = {"mitsuami", "sourcegit", "2ksbox",
+                                         "dotfiles"};
+static const char* const song_names[] = {"Intro", "Blue Train", "So What",
+                                         "Naima", "Take Five"};
 
-static struct {
-    const char *names[4];
-    /* Each repository's group: an index into group_names, or -1. */
-    int group[4];
-    uint32_t list, status;
-} repos;
+#define GROUPS UI_LEN(group_names)
+#define REPOS UI_LEN(repo_names)
+#define SONGS UI_LEN(song_names)
 
-static int group_of(const char *name)
-{
-    for (size_t g = 0; g < UI_LEN(group_names); g++)
-        if (strcmp(name, group_names[g]) == 0)
-            return (int)g;
-    return -1;
-}
+/* A group's key is its place in group_names; a repository's, GROUPS past
+   its place in repo_names. A song's, its place in song_names. */
+#define REPO_KEY(r) ((MimiRowKey)(GROUPS + (r)))
 
-static int repo_of(const char *name)
-{
-    for (int r = 0; r < 4; r++)
-        if (strcmp(name, repos.names[r]) == 0)
-            return r;
-    return -1;
-}
+typedef struct Repos Repos;
+
+/* A repository's name in the list, while its row is there: its indent
+   changes in place as it moves in or out of a group. */
+typedef struct {
+  Repos* repos;
+  MimiNode text;
+} Name;
+
+struct Repos {
+  /* Each repository's group: an index into group_names, or -1. */
+  int group[REPOS];
+  Name names[REPOS];
+  MimiNode list, status;
+};
+
+typedef struct {
+  /* The songs, in order. */
+  MimiRowKey songs[SONGS];
+  MimiNode list, up, down;
+} Playlist;
+
+/* What Move Up and Move Down are given. */
+typedef struct {
+  Playlist* playlist;
+  bool down;
+} Step;
+
+typedef struct {
+  Repos repos;
+  Playlist playlist;
+  Step up, down;
+} State;
 
 /* Each group and its repositories under it, then those in none. */
-static void show_groups(void)
-{
-    const char *rows[6];
-    size_t n = 0;
-    for (int g = 0; g < 2; g++) {
-        rows[n++] = group_names[g];
-        for (int r = 0; r < 4; r++)
-            if (repos.group[r] == g)
-                rows[n++] = repos.names[r];
-    }
-    for (int r = 0; r < 4; r++)
-        if (repos.group[r] < 0)
-            rows[n++] = repos.names[r];
-    ui_list_set_keys(repos.list, rows, n);
+static void show_groups(Repos* r) {
+  MimiRowKey rows[GROUPS + REPOS];
+  uint32_t n = 0;
+  for (size_t g = 0; g < GROUPS; g++) {
+    rows[n++] = g;
+    for (size_t i = 0; i < REPOS; i++)
+      if (r->group[i] == (int)g) rows[n++] = REPO_KEY(i);
+  }
+  for (size_t i = 0; i < REPOS; i++)
+    if (r->group[i] < 0) rows[n++] = REPO_KEY(i);
+  ui_check(mimiSetRows(r->list, n, rows), "rows");
 }
 
-static uint32_t padded(uint32_t child)
-{
-    uint32_t row = ui_row(SP_NONE);
-    MitsuamiLength x = mitsuami_spacing(SP_MD), y = mitsuami_spacing(SP_XS);
-    ui_check(mitsuami_set_padding(row, y, x, y, x), "padding");
-    ui_add(row, child, 0);
-    return row;
+static MimiNode padded(MimiNode parent) {
+  MimiLength x = UI_SP(MD), y = UI_SP(XS);
+  return mimiRow(parent, .alignItems = MIMI_ALIGN_CENTER,
+                 .padding = {.top = y, .end = x, .bottom = y, .start = x});
 }
 
-static uint32_t group_row(void *user, uint32_t list, const char *key)
-{
-    (void)user;
-    (void)list;
-    uint32_t text = ui_text(key);
-    if (group_of(key) >= 0) {
-        ui_set_enum(text, MITSUAMI_ENUM_PROP_FONT_WEIGHT, 3);
-    } else {
-        /* In a group, one level in, by the platform's own tree indentation.
-           A row is built again when its key comes back after a move. */
-        int r = repo_of(key);
-        MitsuamiLength none = mitsuami_px(0);
-        MitsuamiLength indent = r >= 0 && repos.group[r] >= 0 ? mitsuami_spacing(SP_INDENT) : none;
-        ui_check(mitsuami_set_margin(text, none, none, none, indent), "margin");
-    }
-    return padded(text);
+/* One level in, by the platform's own tree indentation, in a group. */
+static MimiLength indent(const Repos* r, size_t i) {
+  return r->group[i] >= 0 ? UI_SP(INDENT) : UI_PT(0);
+}
+
+static void name_event(void* user, MimiNode node,
+                       const MimiEventDataBaseHeader* event) {
+  Name* name = user;
+  if (mimiEventAsNodeDestroyed(event) && name->text == node)
+    name->text = MIMI_NULL_HANDLE;
+}
+
+static void group_row(MimiNode list, MimiNode parent, MimiRowKey key,
+                      void* userData) {
+  (void)list;
+  Repos* r = ui_user(userData);
+  if (key < GROUPS) {
+    MimiNode text = mimiText(padded(parent), group_names[key]);
+    mimiSetFontWeight(text, MIMI_FONT_WEIGHT_BOLD);
+  } else if (key < GROUPS + REPOS) {
+    /* A row stays while its key does, so its indent follows the data:
+       groups_moved changes it on the name kept here. */
+    size_t i = key - GROUPS;
+    MimiLength none = UI_PT(0);
+    r->names[i].text = mimiText(
+        padded(parent), repo_names[i], ui_on(name_event, &r->names[i]),
+        .margin = {
+            .top = none, .end = none, .bottom = none, .start = indent(r, i)});
+  }
 }
 
 /* Onto a group: into it; onto a repository: into its group; the empty
    part: out of every group. */
-static void groups_moved(void *user, uint32_t list, const char *const *keys, size_t count, uint32_t to,
-                         const char *to_key)
-{
-    (void)user;
-    (void)list;
-    int group = -1;
-    if (to == 0 && group_of(to_key) >= 0)
-        group = group_of(to_key);
-    else if (to == 0 && repo_of(to_key) >= 0)
-        group = repos.group[repo_of(to_key)];
-    char moved[256] = "";
-    for (size_t i = 0; i < count; i++) {
-        int r = repo_of(keys[i]);
-        if (r < 0)
-            continue;
-        repos.group[r] = group;
-        if (moved[0])
-            strncat(moved, ", ", sizeof moved - strlen(moved) - 1);
-        strncat(moved, keys[i], sizeof moved - strlen(moved) - 1);
-    }
-    char text[320];
-    snprintf(text, sizeof text, "Moved %s to %s", moved, group >= 0 ? group_names[group] : "no group");
-    ui_set_text(repos.status, MITSUAMI_TEXT_PROP_TEXT, text);
-    /* The moved rows' indent follows: their keys go and come back. */
-    ui_list_set_keys(repos.list, NULL, 0);
-    show_groups();
+static void groups_moved(void* user, MimiNode node,
+                         const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Repos* r = user;
+  const MimiEventDataRowsMoved* moved = mimiEventAsRowsMoved(event);
+  if (!moved) return;
+  int group = -1;
+  if (moved->drop == MIMI_ROW_DROP_ONTO_ROW && moved->targetRow < GROUPS)
+    group = (int)moved->targetRow;
+  else if (moved->drop == MIMI_ROW_DROP_ONTO_ROW &&
+           moved->targetRow < GROUPS + REPOS)
+    group = r->group[moved->targetRow - GROUPS];
+  char names[256] = "";
+  for (uint32_t k = 0; k < moved->rowCount; k++) {
+    MimiRowKey key = moved->rows[k];
+    if (key < GROUPS || key >= GROUPS + REPOS) continue;
+    r->group[key - GROUPS] = group;
+    if (names[0]) strncat(names, ", ", sizeof names - strlen(names) - 1);
+    strncat(names, repo_names[key - GROUPS], sizeof names - strlen(names) - 1);
+  }
+  mimiSetTextf(r->status, MIMI_TEXT_PROPERTY_TEXT, "Moved %s to %s", names,
+               group >= 0 ? group_names[group] : "no group");
+  show_groups(r);
+  for (size_t i = 0; i < REPOS; i++) {
+    if (!r->names[i].text) continue;
+    MimiLength none = UI_PT(0);
+    mimiSetMargin(
+        r->names[i].text,
+        (MimiEdges){
+            .top = none, .end = none, .bottom = none, .start = indent(r, i)});
+  }
 }
 
-static const UiMovingList groups_spec = {{group_row, NULL, NULL, NULL}, 1, groups_moved};
-
-static uint32_t column(const char *heading, uint32_t list, uint32_t after)
-{
-    uint32_t id = ui_column(SP_SM);
-    ui_check(mitsuami_set_grow(id, 1), "grow");
-    ui_check(mitsuami_set_basis(id, mitsuami_px(0)), "basis");
-    ui_add(id, ui_heading(heading), list, after, 0);
-    return id;
+static MimiNode column(MimiNode parent, const char* heading) {
+  MimiNode column =
+      mimiColumn(parent, .gap = UI_SP(SM), .grow = 1, .basis = UI_PT(0));
+  ui_heading(column, heading);
+  return column;
 }
 
-static uint32_t groups(void)
-{
-    static const char *const names[] = {"mitsuami", "sourcegit", "2ksbox", "dotfiles"};
-    static const int in_group[] = {0, 0, 1, -1};
-    memcpy(repos.names, names, sizeof names);
-    memcpy(repos.group, in_group, sizeof in_group);
-    repos.list = ui_moving_list(&groups_spec);
-    ui_set_enum(repos.list, MITSUAMI_ENUM_PROP_LIST_STYLE, 2);
-    ui_check(mitsuami_set_grow(repos.list, 1), "grow");
-    show_groups();
-    repos.status = ui_text("Drag a repository onto a group.");
-    ui_check(mitsuami_set_color(repos.status, MITSUAMI_COLOR_PROP_TEXT_COLOR, 1, 0, 0, 0, 0), "colour");
-    return column("Groups", repos.list, repos.status);
+static void groups(Repos* r, MimiNode parent) {
+  static const int in_group[REPOS] = {0, 0, 1, -1};
+  memcpy(r->group, in_group, sizeof in_group);
+  for (size_t i = 0; i < REPOS; i++) r->names[i] = (Name){r, MIMI_NULL_HANDLE};
+  MimiNode col = column(parent, "Groups");
+  /* Moved rows just take their new places: XAML's list view slid and
+     faded every row in again after each move. */
+  r->list = mimiList(col, ui_on(groups_moved, r), MIMI_ROW_MOVE_ONTO_ROWS_BIT,
+                     .flags = MIMI_ROWS_CREATE_NO_ROW_ANIMATIONS_BIT,
+                     .pfnBuildRow = group_row, .grow = 1);
+  mimiSetListStyle(r->list, MIMI_LIST_STYLE_FRAMED);
+  show_groups(r);
+  r->status = mimiText(col, "Drag a repository onto a group.");
+  mimiSetTextColor(r->status,
+                   mimiColorSemantic(MIMI_SEMANTIC_COLOR_SECONDARY_LABEL));
 }
 
-#define SONGS 5
-
-static struct {
-    const char *songs[SONGS];
-    uint32_t list, up, down;
-} playlist;
-
-static void show_songs(void)
-{
-    ui_list_set_keys(playlist.list, playlist.songs, SONGS);
-    bool some = mitsuami_list_selected_count(playlist.list) > 0;
-    ui_set_bool(playlist.up, MITSUAMI_BOOL_PROP_ENABLED, some);
-    ui_set_bool(playlist.down, MITSUAMI_BOOL_PROP_ENABLED, some);
+/* The playlist's selected songs: `*count` of them, for the caller to
+   free. */
+static MimiRowKey* selection(const Playlist* p, uint32_t* count) {
+  MimiRowKey* keys = mimiGetRowSelectionAlloc(p->list, count);
+  if (!keys) abort();
+  return keys;
 }
 
-static uint32_t song_row(void *user, uint32_t list, const char *key)
-{
-    (void)user;
-    (void)list;
-    return padded(ui_text(key));
+static void show_songs(Playlist* p) {
+  ui_check(mimiSetRows(p->list, SONGS, p->songs), "rows");
+  uint32_t count = 0;
+  free(selection(p, &count));
+  mimiSetEnabled(p->up, count > 0);
+  mimiSetEnabled(p->down, count > 0);
 }
 
-static bool contains(const char *const *keys, size_t count, const char *key)
-{
-    for (size_t i = 0; i < count; i++)
-        if (strcmp(keys[i], key) == 0)
-            return true;
-    return false;
+static void song_row(MimiNode list, MimiNode parent, MimiRowKey key,
+                     void* userData) {
+  (void)list;
+  (void)userData;
+  if (key < SONGS) mimiText(padded(parent), song_names[key]);
 }
 
-static void songs_moved(void *user, uint32_t list, const char *const *keys, size_t count, uint32_t to,
-                        const char *to_key)
-{
-    (void)user;
-    (void)list;
-    const char *moving[SONGS], *rest[SONGS];
-    size_t m = 0, n = 0;
-    for (size_t i = 0; i < SONGS; i++)
-        if (contains(keys, count, playlist.songs[i]))
-            moving[m++] = playlist.songs[i];
-        else
-            rest[n++] = playlist.songs[i];
-    /* In the order the user dragged them, as the Rust page has them. */
-    for (size_t i = 0; i < count && i < m; i++)
-        for (size_t j = 0; j < m; j++)
-            if (strcmp(moving[j], keys[i]) == 0) {
-                const char *t = moving[i];
-                moving[i] = moving[j];
-                moving[j] = t;
-            }
-    size_t at = n;
-    for (size_t i = 0; to != 2 && i < n; i++)
-        if (strcmp(rest[i], to_key) == 0)
-            at = i;
-    size_t k = 0;
-    for (size_t i = 0; i < at; i++)
-        playlist.songs[k++] = rest[i];
-    for (size_t i = 0; i < m; i++)
-        playlist.songs[k++] = moving[i];
-    for (size_t i = at; i < n; i++)
-        playlist.songs[k++] = rest[i];
-    show_songs();
+static bool contains(const MimiRowKey* keys, uint32_t count, MimiRowKey key) {
+  for (uint32_t i = 0; i < count; i++)
+    if (keys[i] == key) return true;
+  return false;
 }
 
-static void selection_changed(void *user, uint32_t list)
-{
-    (void)user;
-    (void)list;
-    show_songs();
+/* The dragged songs, in the order they're shown, go before the one
+   they're dropped before, or at the end. */
+static void songs_moved(Playlist* p, const MimiEventDataRowsMoved* moved) {
+  MimiRowKey rest[SONGS];
+  size_t n = 0;
+  for (size_t i = 0; i < SONGS; i++)
+    if (!contains(moved->rows, moved->rowCount, p->songs[i]))
+      rest[n++] = p->songs[i];
+  size_t at = n;
+  for (size_t i = 0; moved->drop != MIMI_ROW_DROP_AT_END && i < n; i++)
+    if (rest[i] == moved->targetRow) at = i;
+  size_t k = 0;
+  for (size_t i = 0; i < at; i++) p->songs[k++] = rest[i];
+  for (uint32_t i = 0; i < moved->rowCount && k < SONGS; i++)
+    if (moved->rows[i] < SONGS) p->songs[k++] = moved->rows[i];
+  for (size_t i = at; i < n && k < SONGS; i++) p->songs[k++] = rest[i];
 }
 
-static const UiMovingList songs_spec = {{song_row, selection_changed, NULL, NULL}, 2, songs_moved};
+static void playlist_event(void* user, MimiNode node,
+                           const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Playlist* p = user;
+  const MimiEventDataRowsMoved* moved = mimiEventAsRowsMoved(event);
+  if (moved)
+    songs_moved(p, moved);
+  else if (!mimiEventAsRowSelectionChanged(event))
+    return;
+  show_songs(p);
+}
 
 /* The keyboard's way: the selected songs one step up or down. */
-static void step(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    if (event->kind != MITSUAMI_EVENT_KIND_CLICK)
-        return;
-    bool down = (uintptr_t)user == 1;
-    char buf[512];
-    const char *chosen[SONGS];
-    size_t n = ui_list_selected(playlist.list, buf, sizeof buf, chosen, SONGS);
-    for (size_t k = 0; k < SONGS; k++) {
-        size_t i = down ? SONGS - 1 - k : k;
-        if (!contains(chosen, n, playlist.songs[i]))
-            continue;
-        size_t j = down ? i + 1 : i - 1;
-        if (j < SONGS && !contains(chosen, n, playlist.songs[j])) {
-            const char *t = playlist.songs[i];
-            playlist.songs[i] = playlist.songs[j];
-            playlist.songs[j] = t;
-        }
+static void step(void* user, MimiNode node,
+                 const MimiEventDataBaseHeader* event) {
+  (void)node;
+  const Step* s = user;
+  Playlist* p = s->playlist;
+  if (!mimiEventAsClicked(event)) return;
+  uint32_t count = 0;
+  MimiRowKey* selected = selection(p, &count);
+  for (size_t k = 0; k < SONGS; k++) {
+    size_t i = s->down ? SONGS - 1 - k : k;
+    if (!contains(selected, count, p->songs[i])) continue;
+    size_t j = s->down ? i + 1 : i - 1;
+    if (j < SONGS && !contains(selected, count, p->songs[j])) {
+      MimiRowKey t = p->songs[i];
+      p->songs[i] = p->songs[j];
+      p->songs[j] = t;
     }
-    show_songs();
+  }
+  free(selected);
+  show_songs(p);
 }
 
-static uint32_t songs(void)
-{
-    static const char *const start[SONGS] = {"Intro", "Blue Train", "So What", "Naima", "Take Five"};
-    memcpy(playlist.songs, start, sizeof start);
-    playlist.list = ui_moving_list(&songs_spec);
-    ui_set_enum(playlist.list, MITSUAMI_ENUM_PROP_SELECTION_MODE, 2);
-    ui_set_enum(playlist.list, MITSUAMI_ENUM_PROP_LIST_STYLE, 2);
-    ui_check(mitsuami_set_grow(playlist.list, 1), "grow");
-    playlist.up = ui_button("Move Up", step, (void *)0);
-    playlist.down = ui_button("Move Down", step, (void *)1);
-    uint32_t buttons = ui_row(SP_SM);
-    ui_add(buttons, playlist.up, playlist.down, 0);
-    show_songs();
-    return column("Playlist", playlist.list, buttons);
+static void songs(State* s, MimiNode parent) {
+  Playlist* p = &s->playlist;
+  for (size_t i = 0; i < SONGS; i++) p->songs[i] = i;
+  s->up = (Step){p, false};
+  s->down = (Step){p, true};
+  MimiNode col = column(parent, "Playlist");
+  p->list =
+      mimiList(col, ui_on(playlist_event, p), MIMI_ROW_MOVE_BETWEEN_ROWS_BIT,
+               .flags = MIMI_ROWS_CREATE_NO_ROW_ANIMATIONS_BIT,
+               .pfnBuildRow = song_row, .grow = 1);
+  mimiSetSelectionMode(p->list, MIMI_SELECTION_MODE_MULTIPLE);
+  mimiSetListStyle(p->list, MIMI_LIST_STYLE_FRAMED);
+  MimiNode buttons = ui_row(col, MIMI_SPACING_SM);
+  p->up = mimiButton(buttons, "Move Up", ui_on(step, &s->up));
+  p->down = mimiButton(buttons, "Move Down", ui_on(step, &s->down));
+  show_songs(p);
 }
 
-uint32_t page_row_moves(void)
-{
-    uint32_t page = ui_row(SP_XL);
-    ui_padding(page, SP_XL);
-    ui_check(mitsuami_set_align_items(page, 4), "align");
-    ui_check(mitsuami_set_min_size(page, mitsuami_auto(), mitsuami_px(560)), "min size");
-    ui_add(page, groups(), songs(), 0);
-    return page;
+void page_row_moves(Showcase* app, MimiNode parent) {
+  (void)app;
+  State* s = ui_new(sizeof *s);
+  /* The page is a row: the two lists side by side, filling the window
+     and growing with it. */
+  MimiNode page = ui_page(parent, s, NULL);
+  MimiLayoutInfo layout = {
+      .type = MIMI_TYPE_LAYOUT_INFO,
+      .mask = MIMI_LAYOUT_DIRECTION_BIT | MIMI_LAYOUT_ALIGN_ITEMS_BIT |
+              MIMI_LAYOUT_GROW_BIT,
+      .direction = MIMI_LAYOUT_DIRECTION_ROW,
+      .alignItems = MIMI_ALIGN_STRETCH,
+      .grow = 1,
+  };
+  ui_check(mimiSetLayout(page, &layout), "layout");
+  groups(&s->repos, page);
+  songs(s, page);
 }

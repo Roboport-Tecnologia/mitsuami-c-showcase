@@ -1,129 +1,155 @@
-/* Small helpers over mitsuami's C ABI, so the pages read as the Rust
-   examples do. Nothing here is part of the ABI: each helper makes a node
-   and sets props on it with the ABI's own calls. */
+/* Small helpers for the showcase, over libmitsuami's C helpers
+   (mitsuami_helpers.h), which the pages use directly: nodes are made in
+   their parent, top-down (mimiButton(row, "Save", on)), set with the
+   typed setters (mimiSetLabel) and their events read with the casts
+   (mimiEventAsClicked). What's here is the showcase's own: a handler per
+   node, a page's state, and its page and section layout.
+
+   Nothing here keeps state of its own: a page's state is a struct its
+   page node owns, handed to its handlers as their `user`. */
 #ifndef SHOWCASE_UI_H
 #define SHOWCASE_UI_H
 
+#include <mitsuami/mitsuami.h>
+#include <mitsuami/mitsuami_helpers.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#include <mitsuami/mitsuami.h>
-
-/* The platform's spacing tokens, as `mitsuami_spacing` takes them. */
-enum { SP_NONE, SP_XS, SP_SM, SP_MD, SP_LG, SP_XL, SP_INDENT };
+/* A platform spacing as a length: UI_SP(MD). */
+#define UI_SP(token) mimiLengthSpacing(MIMI_SPACING_##token)
+#define UI_PT(points) mimiLengthPoints(points)
 
 /* An icon's name on this platform: an SF Symbol, a symbolic theme icon
-   (GTK's; libmitsuami built for KDE uses the same Linux names), a Segoe
-   Fluent Icons glyph. */
+   (GTK's), a Breeze icon (libmitsuami built for KDE), a Segoe Fluent
+   Icons glyph. */
 #if defined(__APPLE__)
-#define UI_ICON(macos, linux, windows) (macos)
+#define UI_ICON(macos, gtk, kde, windows) (macos)
 #elif defined(_WIN32)
-#define UI_ICON(macos, linux, windows) (windows)
+#define UI_ICON(macos, gtk, kde, windows) (windows)
+#elif defined(SHOWCASE_KDE)
+#define UI_ICON(macos, gtk, kde, windows) (kde)
 #else
-#define UI_ICON(macos, linux, windows) (linux)
+#define UI_ICON(macos, gtk, kde, windows) (gtk)
 #endif
 
-typedef void (*ui_handler)(void *user, uint32_t node, const MitsuamiEvent *event);
+#define UI_LEN(a) (sizeof(a) / sizeof((a)[0]))
 
-/* Stops with the ABI's last error when a call fails: a page that can't
-   be built is a bug in the page. */
-void ui_check(bool ok, const char *what);
-uint32_t ui_node(uint32_t id, const char *what);
+/* What hears a node's events, a timer's, a post's or a request's answer.
+   `node` is the node the event is about, or MIMI_NULL_HANDLE. Cast the
+   event with the helpers: mimiEventAsClicked(event). A node's handler
+   hears nothing once the node is destroyed but its NODE_DESTROYED. */
+typedef void (*UiHandler)(void* user, MimiNode node,
+                          const MimiEventDataBaseHeader* event);
 
-uint32_t ui_create(uint32_t kind);
-uint32_t ui_column(unsigned gap);
-uint32_t ui_row(unsigned gap);
+/* A handler and its `user`, as a node's userData:
+   mimiButton(row, "Save", ui_on(saved, state)). Every node's userData in
+   the showcase is one of these, or NULL; it's freed with the node. */
+void* ui_on(UiHandler handler, void* user);
+/* The `user` a ui_on was given, as a list's pfnBuildRow gets it. */
+void* ui_user(void* on);
+
+/* The instance's event callback, its userData a ui_on for the events
+   that name no node and answer no request (INSTANCE_READY,
+   LANGUAGE_CHANGED): passes each event to its handler. */
+void ui_dispatch(const MimiEventDataBaseHeader* event, void* userData);
+/* The debug messenger's callback: an error stops the showcase, as a page
+   that can't be built is a bug in the page. */
+void ui_message(MimiDebugMessageSeverityFlags severity,
+                const MimiDebugMessengerCallbackData* data, void* userData);
+/* Stops the showcase when a call fails, for the calls whose failure the
+   messenger doesn't report. */
+void ui_check(MimiResult result, const char* what);
+
+/* Zeroed memory, or the showcase stops. */
+void* ui_new(size_t size);
+MimiInstance ui_instance(MimiNode node);
+/* The window `node` is in. */
+MimiNode ui_window(MimiNode node);
+/* Whether `node` is still there. */
+bool ui_alive(MimiNode node);
+
+/* What's started for a node and answered later. Its handler hears it only
+   while `owner` is still there: a page's handlers can't outlive its
+   state. */
+/* A request's userData: freed after its answer. */
+void* ui_request(MimiNode owner, UiHandler handler, void* user);
+/* Calls `handler` after this turn. */
+void ui_post(MimiNode owner, UiHandler handler, void* user);
+/* A timer: `handler` hears each TIMER_FIRED. A one-shot timer is let go
+   once it fires, a repeating one when it's stopped or fires with its
+   owner gone. */
+typedef struct {
+  MimiTimer timer;
+  void* on;
+} UiTimer;
+UiTimer ui_timer(MimiNode owner, uint32_t ms, bool repeat, UiHandler handler,
+                 void* user);
+/* Stops a repeating timer, or a one-shot one that hasn't fired yet. Does
+   nothing to one already stopped. */
+void ui_timer_stop(UiTimer* timer);
+
+/* The page's body, padded, its sections spaced as the Rust pages are. It
+   owns `state` (from ui_new, or NULL): its handler `gone` (or NULL) hears
+   its NODE_DESTROYED, to undo what the page set outside itself, and then
+   `state` is freed. */
+MimiNode ui_page(MimiNode parent, void* state, UiHandler gone);
+/* A section of a page: a heading over its content. */
+MimiNode ui_section(MimiNode page, const char* title);
+MimiNode ui_column(MimiNode parent, MimiSpacing gap);
+/* A row, its items centred across it. */
+MimiNode ui_row(MimiNode parent, MimiSpacing gap);
 /* A grid with `count` columns, each as wide as its widest cell. */
-uint32_t ui_grid(size_t count, unsigned column_gap, unsigned row_gap);
+MimiNode ui_grid(MimiNode parent, uint32_t count, MimiSpacing column_gap,
+                 MimiSpacing row_gap);
 /* A form: labels as wide as the widest, then what they label, sharing the
    rest (`[max-content, 1fr]`, the Rust pages' playgrounds). */
-uint32_t ui_form(void);
-/* Appends children, up to a 0. */
-void ui_add(uint32_t parent, ...);
-void ui_padding(uint32_t id, unsigned token);
+MimiNode ui_form(MimiNode parent);
+/* A section's heading, and the small print under an example. */
+MimiNode ui_heading(MimiNode parent, const char* text);
+MimiNode ui_caption(MimiNode parent, const char* text);
 
-uint32_t ui_text(const char *text);
-uint32_t ui_styled(const char *text, uint32_t style);
-uint32_t ui_heading(const char *text);
-uint32_t ui_caption(const char *text);
-uint32_t ui_button(const char *label, ui_handler click, void *user);
-uint32_t ui_labelled(uint32_t kind, const char *label);
-uint32_t ui_select(const char *label, const char *const *options, size_t count, size_t chosen);
-
-void ui_set_text(uint32_t id, uint32_t prop, const char *text);
-void ui_set_bool(uint32_t id, uint32_t prop, bool value);
-void ui_set_enum(uint32_t id, uint32_t prop, uint32_t value);
-void ui_set_number(uint32_t id, uint32_t prop, double value);
-void ui_set_index(uint32_t id, ptrdiff_t index);
-void ui_set_strings(uint32_t id, uint32_t prop, const char *const *values, size_t count);
-void ui_on(uint32_t id, ui_handler handler, void *user);
-
-/* Menu entries, as mitsuami_set_menu and mitsuami_set_context_menu take
-   them: an item (its id is what choosing it reports), a separator, and a
-   submenu's start and end. `check` is none, a check box's off or on, a
-   radio item's off or on: 0 to 4. */
-MitsuamiMenuEntry ui_item(uint32_t id, const char *title);
-MitsuamiMenuEntry ui_item_with(uint32_t id, const char *title, bool enabled, uint32_t check);
-MitsuamiMenuEntry ui_separator(void);
-MitsuamiMenuEntry ui_submenu(const char *title);
-MitsuamiMenuEntry ui_submenu_end(void);
-void ui_set_menu(uint32_t id, const MitsuamiMenuEntry *entries, size_t count);
-
-/* Platform settings past mitsuami's props, through
-   mitsuami_set_native_tweak, for the pages' "A platform option". On GTK
-   they call GTK's own functions, found in the process: the showcase
-   doesn't build against GTK. Elsewhere, and with the Qt build, they do
-   nothing. True if GTK is there. */
-bool ui_gtk_add_class(uint32_t id, const char *css_class);
+/* Platform settings past mitsuami's properties, through the
+   MIMI_ROP_gtk_native extension's tweak, for the pages' "A platform
+   option". They call GTK's own functions, found in the process: the
+   showcase doesn't build against GTK. Elsewhere, and with the Qt build,
+   they do nothing and give false. A tweak runs again after each property
+   change: keep it idempotent. */
+bool ui_gtk_add_class(MimiNode node, const char* css_class);
+/* GTK's `function(widget, value)`, a setter taking an int, an enum or a
+   gboolean: a page's `static const`, as the tweak keeps it. */
+typedef struct {
+  const char* function;
+  int value;
+} UiGtkInt;
+bool ui_gtk_set_int(MimiNode node, const UiGtkInt* set);
+/* A page's own tweak. */
+bool ui_gtk_tweak(MimiNode node,
+                  void (*tweak)(MimiNode node, void* widget, void* user),
+                  void* user);
+/* The other platforms' tweaks, as their extensions run them: on AppKit
+   `native` is the node's NSView *, on Qt its QObject * (a Kirigami item).
+   False where the library doesn't have the platform. */
+bool ui_appkit_tweak(MimiNode node,
+                     void (*tweak)(MimiNode node, void* native, void* user),
+                     void* user);
+bool ui_qt_tweak(MimiNode node,
+                 void (*tweak)(MimiNode node, void* native, void* user),
+                 void* user);
+/* WinUI's: `native` is the node's UIElement (its IInspectable *). */
+bool ui_winui_tweak(MimiNode node,
+                    void (*tweak)(MimiNode node, void* native, void* user),
+                    void* user);
 /* GTK's function `name`, or NULL without GTK: for a page's own tweak. */
-void *ui_gtk_function(const char *name);
-/* Calls GTK's `function(widget, value)`, a setter taking an int, an enum
-   or a gboolean. */
-bool ui_gtk_set_int(uint32_t id, const char *function, int value);
+void* ui_gtk_function(const char* name);
+/* The function `name` of an extension the instance enabled, or NULL. */
+PFN_mimiVoidFunction ui_proc(MimiNode node, const char* name);
 
-/* A list: the platform's own list control, which asks for a row's node
-   by its key as it shows the row. Keys are strings, unique in the list,
-   NUL-terminated here. The spec must outlive the list: pages keep it in a
-   static. Unused callbacks may be NULL. */
-typedef struct {
-    uint32_t (*build_row)(void *user, uint32_t list, const char *key);
-    void (*selection_changed)(void *user, uint32_t list);
-    void (*activated)(void *user, uint32_t list, const char *key);
-    void *user;
-} UiList;
-
-uint32_t ui_list(const UiList *spec);
-
-/* A list whose rows the user drags to move: `moves` is where they can be
-   dropped (1 onto rows, 2 between rows, both or-ed), and `moved` gets the
-   rows' keys and where: `to` 0 onto `to_key`, 1 before it, 2 at the end.
-   The list shows nothing moved until the app sets its keys again. Rows
-   don't animate in where the platform would (WinUI), so a moved row just
-   takes its place. */
-typedef struct {
-    UiList list;
-    uint32_t moves;
-    void (*moved)(void *user, uint32_t list, const char *const *keys, size_t count, uint32_t to, const char *to_key);
-} UiMovingList;
-
-uint32_t ui_moving_list(const UiMovingList *spec);
-void ui_list_set_keys(uint32_t list, const char *const *keys, size_t count);
-/* The selected keys, NUL-terminated copies in `buf`, pointed to by `out`;
-   returns how many. */
-size_t ui_list_selected(uint32_t list, char *buf, size_t size, const char **out, size_t max);
-
+/* Cuts the Unicode white space off both ends of `text`, in place, as
+   Rust's str::trim: the trimmed text starts at the pointer returned. */
+char* ui_trim(char* text);
 /* Splits comma-separated text into trimmed, non-empty options, in place:
    up to `max` of them into `out`. Returns how many. */
-size_t ui_split(char *text, const char **out, size_t max);
-
-/* An event's text, NUL-terminated in `buf`. */
-const char *ui_event_text(const MitsuamiEvent *event, char *buf, size_t size);
-
-/* The page's body: padded, its sections spaced as the Rust pages are. */
-uint32_t ui_page(void);
-/* A section of a page: a heading over its content. */
-uint32_t ui_section(const char *title);
-
-#define UI_LEN(a) (sizeof(a) / sizeof((a)[0]))
+size_t ui_split(char* text, const char** out, size_t max);
 
 #endif

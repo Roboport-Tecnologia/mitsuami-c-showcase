@@ -2,179 +2,244 @@
    - off and on, enabled and disabled, each beside a caption, since most
      platforms draw none: the label is its accessible name;
    - a playground: the switch, and its props to change.
-   - a raw platform setting: GTK's state-set, delaying the switch's state. */
+   - a raw platform setting, through the platform's native tweak: GTK's
+     state-set, delaying the switch's state; AppKit's small control size; the Qt
+     Quick Switch's own text; WinUI's OnContent and OffContent (untested: only
+     compiled). */
 
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__APPLE__)
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
+
+#include <mitsuami/mitsuami_rop_qt_native.h>
+#include <mitsuami/mitsuami_rop_winui_native.h>
+
 #include "pages.h"
-#include "ui.h"
 
-/* A caption and a switch, as settings screens pair them. */
-static uint32_t setting(uint32_t caption, uint32_t control)
-{
-    uint32_t row = ui_row(SP_MD);
-    ui_check(mitsuami_set_grow(caption, 1), "grow");
-    ui_add(row, caption, control, 0);
-    return row;
+/* A caption and a switch, as settings screens pair them: the caption's
+   text is the switch's label. */
+static MimiNode setting(MimiNode parent, const char* label, MimiBool32 on,
+                        MimiBool32 enabled, MimiNode* caption, void* handler) {
+  MimiNode row = ui_row(parent, MIMI_SPACING_MD);
+  MimiNode text = mimiText(row, label, .grow = 1);
+  if (caption) *caption = text;
+  MimiNode control = mimiSwitch(row, label, handler);
+  mimiSetChecked(control, on);
+  mimiSetEnabled(control, enabled);
+  return control;
 }
 
-static uint32_t a_switch(const char *label, bool on, bool enabled)
-{
-    uint32_t id = ui_labelled(MITSUAMI_KIND_SWITCH, label);
-    ui_set_bool(id, MITSUAMI_BOOL_PROP_CHECKED, on);
-    ui_set_bool(id, MITSUAMI_BOOL_PROP_ENABLED, enabled);
-    return id;
+static void gallery(MimiNode page) {
+  MimiNode section = ui_column(page, MIMI_SPACING_SM);
+  ui_heading(section, "States");
+  setting(section, "Off", MIMI_FALSE, MIMI_TRUE, NULL, NULL);
+  setting(section, "On", MIMI_TRUE, MIMI_TRUE, NULL, NULL);
+  setting(section, "Off, disabled", MIMI_FALSE, MIMI_FALSE, NULL, NULL);
+  setting(section, "On, disabled", MIMI_TRUE, MIMI_FALSE, NULL, NULL);
 }
 
-static uint32_t gallery(void)
-{
-    uint32_t section = ui_column(SP_SM);
-    ui_add(section, ui_heading("States"), setting(ui_text("Off"), a_switch("Off", false, true)),
-           setting(ui_text("On"), a_switch("On", true, true)),
-           setting(ui_text("Off, disabled"), a_switch("Off, disabled", false, false)),
-           setting(ui_text("On, disabled"), a_switch("On, disabled", true, false)), 0);
-    return section;
+typedef struct {
+  MimiNode control, caption, on, flips_text;
+  unsigned flips;
+  /* The platform option's Qt setter. */
+  PFN_mimiSetQtStringPropertyROP qt;
+  /* Its WinUI setter. */
+  PFN_mimiSetWinUiPropertyROP winui;
+} Page;
+
+static void label_changed(void* user, MimiNode node,
+                          const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataTextChanged* changed = mimiEventAsTextChanged(event);
+  if (!changed) return;
+  mimiSetLabel(p->control, changed->text);
+  mimiSetText(p->caption, changed->text);
 }
 
-static struct {
-    uint32_t control, caption, flips_text;
-    unsigned flips;
-} play;
-
-enum { LABEL, ON, ENABLED, SWITCH };
-
-static void play_event(void *user, uint32_t node, const MitsuamiEvent *event)
-{
-    (void)node;
-    if (event->kind != MITSUAMI_EVENT_KIND_CHANGED)
-        return;
-    char text[256];
-    switch ((uintptr_t)user) {
-    case LABEL:
-        ui_event_text(event, text, sizeof text);
-        ui_set_text(play.control, MITSUAMI_TEXT_PROP_LABEL, text);
-        ui_set_text(play.caption, MITSUAMI_TEXT_PROP_TEXT, text);
-        break;
-    case ON:
-        ui_set_bool(play.control, MITSUAMI_BOOL_PROP_CHECKED, event->flag);
-        break;
-    case ENABLED:
-        ui_set_bool(play.control, MITSUAMI_BOOL_PROP_ENABLED, event->flag);
-        break;
-    case SWITCH:
-        play.flips++;
-        if (play.flips == 1)
-            snprintf(text, sizeof text, "Flipped once");
-        else
-            snprintf(text, sizeof text, "Flipped %u times", play.flips);
-        ui_set_text(play.flips_text, MITSUAMI_TEXT_PROP_TEXT, text);
-        break;
-    }
+static void on_toggled(void* user, MimiNode node,
+                       const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (toggled) mimiSetChecked(p->control, toggled->checked);
 }
 
-static uint32_t checkbox(const char *label, bool on, uintptr_t which)
-{
-    uint32_t id = ui_labelled(MITSUAMI_KIND_CHECKBOX, label);
-    ui_set_bool(id, MITSUAMI_BOOL_PROP_CHECKED, on);
-    ui_on(id, play_event, (void *)which);
-    return id;
+static void enabled_toggled(void* user, MimiNode node,
+                            const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (toggled) mimiSetEnabled(p->control, toggled->checked);
 }
 
-static uint32_t playground(void)
-{
-    play.flips = 0;
-    uint32_t section = ui_section("Try it");
-    uint32_t form = ui_form();
-    uint32_t label = ui_create(MITSUAMI_KIND_TEXT_INPUT);
-    ui_set_text(label, MITSUAMI_TEXT_PROP_A11Y_LABEL, "Label");
-    ui_set_text(label, MITSUAMI_TEXT_PROP_VALUE, "Wi-Fi");
-    ui_on(label, play_event, (void *)LABEL);
-    ui_add(form, ui_text("Label"), label, ui_text("On"), checkbox("On", true, ON), ui_text("Enabled"),
-           checkbox("Enabled", true, ENABLED), 0);
-    play.control = a_switch("Wi-Fi", true, true);
-    ui_on(play.control, play_event, (void *)SWITCH);
-    play.caption = ui_text("Wi-Fi");
-    play.flips_text = ui_caption("Not flipped yet");
-    ui_add(section, form, setting(play.caption, play.control), play.flips_text, 0);
-    return section;
+static void flipped(void* user, MimiNode node,
+                    const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Page* p = user;
+  const MimiEventDataToggled* toggled = mimiEventAsToggled(event);
+  if (!toggled) return;
+  /* The On checkbox and the switch share one value. */
+  mimiSetChecked(p->on, toggled->checked);
+  p->flips++;
+  if (p->flips == 1)
+    mimiSetText(p->flips_text, "Flipped once");
+  else
+    mimiSetTextf(p->flips_text, MIMI_TEXT_PROPERTY_TEXT, "Flipped %u times",
+                 p->flips);
 }
 
+static MimiNode checkbox(MimiNode form, const char* label, UiHandler handler,
+                         Page* p) {
+  mimiText(form, label);
+  MimiNode box = mimiCheckbox(form, label, ui_on(handler, p));
+  mimiSetChecked(box, MIMI_TRUE);
+  return box;
+}
+
+static void playground(Page* p, MimiNode page) {
+  MimiNode section = ui_section(page, "Try it");
+  MimiNode form = ui_form(section);
+  mimiText(form, "Label");
+  MimiNode label = mimiTextInput(form, "Wi-Fi", ui_on(label_changed, p));
+  mimiSetA11yLabel(label, "Label");
+  p->on = checkbox(form, "On", on_toggled, p);
+  checkbox(form, "Enabled", enabled_toggled, p);
+  p->control = setting(section, "Wi-Fi", MIMI_TRUE, MIMI_TRUE, &p->caption,
+                       ui_on(flipped, p));
+  p->flips_text = ui_caption(section, "Not flipped yet");
+}
+
+#if defined(__APPLE__)
+static void small(MimiNode node, void* view, void* user) {
+  (void)node;
+  (void)user;
+  /* NSControlSizeSmall: as macOS uses in dense settings lists. */
+  ((void (*)(void*, SEL, unsigned long))objc_msgSend)(
+      view, sel_registerName("setControlSize:"), 1);
+}
+#elif !defined(_WIN32) && !defined(SHOWCASE_KDE)
 /* GTK and GLib, found in the process. */
-#define LOOK_UP(var, name) (*(void **)&(var) = ui_gtk_function(name))
+#define LOOK_UP(var, name) (*(void**)&(var) = ui_gtk_function(name))
 
-struct delayed {
-    void *widget;
-    int on;
-};
+typedef struct {
+  void* widget;
+  int on;
+} Delayed;
 
-static void settle(void *user)
-{
-    struct delayed *delayed = user;
-    void (*set_state)(void *, int);
-    void (*unref)(void *);
-    LOOK_UP(set_state, "gtk_switch_set_state");
-    LOOK_UP(unref, "g_object_unref");
-    set_state(delayed->widget, delayed->on);
-    unref(delayed->widget);
-    free(delayed);
+static void settle(void* user) {
+  Delayed* delayed = user;
+  void (*set_state)(void*, int);
+  void (*unref)(void*);
+  LOOK_UP(set_state, "gtk_switch_set_state");
+  LOOK_UP(unref, "g_object_unref");
+  set_state(delayed->widget, delayed->on);
+  unref(delayed->widget);
+  free(delayed);
 }
 
 /* state-set: the state follows a second after the switch is flipped. */
-static int state_set(void *widget, int on, void *user)
-{
-    (void)user;
-    void *(*ref)(void *);
-    unsigned (*timeout_once)(unsigned, void (*)(void *), void *);
-    LOOK_UP(ref, "g_object_ref");
-    LOOK_UP(timeout_once, "g_timeout_add_once");
-    struct delayed *delayed = malloc(sizeof *delayed);
-    if (!delayed)
-        abort();
-    delayed->widget = ref(widget);
-    delayed->on = on;
-    timeout_once(1000, settle, delayed);
-    return 1; /* handled: GTK leaves the state alone */
+static int state_set(void* widget, int on, void* user) {
+  (void)user;
+  void* (*ref)(void*);
+  unsigned (*timeout_once)(unsigned, void (*)(void*), void*);
+  LOOK_UP(ref, "g_object_ref");
+  LOOK_UP(timeout_once, "g_timeout_add_once");
+  Delayed* delayed = ui_new(sizeof *delayed);
+  delayed->widget = ref(widget);
+  delayed->on = on;
+  timeout_once(1000, settle, delayed);
+  return 1; /* handled: GTK leaves the state alone */
 }
 
-static void delay_state(void *user, void *widget)
-{
-    (void)user;
-    const char *(*get_name)(void *);
-    void (*set_name)(void *, const char *);
-    unsigned long (*connect)(void *, const char *, void *, void *, void *, int);
-    LOOK_UP(get_name, "gtk_widget_get_name");
-    LOOK_UP(set_name, "gtk_widget_set_name");
-    LOOK_UP(connect, "g_signal_connect_data");
-    /* Once: a tweak runs again whenever the props change. */
-    if (strcmp(get_name(widget), "delayed") == 0)
-        return;
-    set_name(widget, "delayed");
-    int (*handler)(void *, int, void *) = state_set;
-    void *callback;
-    memcpy(&callback, &handler, sizeof callback);
-    connect(widget, "state-set", callback, NULL, NULL, 0);
+static void delay_state(MimiNode node, void* widget, void* user) {
+  (void)node;
+  (void)user;
+  const char* (*get_name)(void*);
+  void (*set_name)(void*, const char*);
+  unsigned long (*connect)(void*, const char*, void*, void*, void*, int);
+  LOOK_UP(get_name, "gtk_widget_get_name");
+  LOOK_UP(set_name, "gtk_widget_set_name");
+  LOOK_UP(connect, "g_signal_connect_data");
+  /* Once: a tweak runs again whenever the props change. */
+  if (strcmp(get_name(widget), "delayed") == 0) return;
+  set_name(widget, "delayed");
+  int (*handler)(void*, int, void*) = state_set;
+  void* callback;
+  memcpy(&callback, &handler, sizeof callback);
+  connect(widget, "state-set", callback, NULL, NULL, 0);
+}
+#endif
+
+#if defined(SHOWCASE_KDE)
+/* `set` is the extension's setter, looked up when the page is built: a
+   tweak makes no mimi calls. */
+static void own_text(MimiNode node, void* item, void* user) {
+  (void)node;
+  const PFN_mimiSetQtStringPropertyROP* set = user;
+  ui_check((*set)(item, "text", "Tweaked"), "text");
+}
+#elif defined(_WIN32)
+/* `set` is the extension's setter, looked up when the page is built: a
+   tweak makes no mimi calls. */
+static void on_off(MimiNode node, void* element, void* user) {
+  (void)node;
+  const PFN_mimiSetWinUiPropertyROP* set = user;
+  ui_check((*set)(element, "OnContent", "On"), "OnContent");
+  ui_check((*set)(element, "OffContent", "Off"), "OffContent");
+}
+#endif
+
+static void platform_option(PFN_mimiSetQtStringPropertyROP* qt,
+                            PFN_mimiSetWinUiPropertyROP* winui, MimiNode page) {
+  (void)qt;
+  (void)winui;
+  MimiNode section = ui_column(page, MIMI_SPACING_SM);
+  ui_heading(section, "A platform option");
+  setting(section, "Plain", MIMI_TRUE, MIMI_TRUE, NULL, NULL);
+  MimiNode tweaked =
+      setting(section, "Tweaked", MIMI_TRUE, MIMI_TRUE, NULL, NULL);
+#if defined(__APPLE__)
+  const char* about =
+      ui_appkit_tweak(tweaked, small, NULL)
+          ? "AppKit: controlSize small, as macOS uses in dense settings "
+            "lists."
+          : "This port doesn't set it here.";
+#elif defined(_WIN32)
+  *winui =
+      (PFN_mimiSetWinUiPropertyROP)ui_proc(tweaked, "mimiSetWinUiPropertyROP");
+  const char* about =
+      *winui && ui_winui_tweak(tweaked, on_off, winui)
+          ? "WinUI: OnContent and OffContent say On or Off beside the track."
+          : "This port doesn't set it here.";
+#elif defined(SHOWCASE_KDE)
+  *qt = (PFN_mimiSetQtStringPropertyROP)ui_proc(tweaked,
+                                                "mimiSetQtStringPropertyROP");
+  const char* about =
+      *qt && ui_qt_tweak(tweaked, own_text, qt)
+          ? "Qt Quick: a Switch draws its own text beside the track."
+          : "This port doesn't set it here.";
+#else
+  bool gtk = ui_gtk_function("g_timeout_add_once") &&
+             ui_gtk_function("gtk_switch_set_state") &&
+             ui_gtk_tweak(tweaked, delay_state, NULL);
+  const char* about =
+      gtk ? "GTK: state-set delays the switch's state by a second after it's "
+            "flipped, as GNOME shows a setting that takes time to apply."
+          : "This port doesn't set it here.";
+#endif
+  ui_caption(section, about);
 }
 
-static uint32_t platform_option(void)
-{
-    uint32_t section = ui_section("A platform option");
-    uint32_t tweaked = a_switch("Tweaked", true, true);
-    bool gtk = ui_gtk_function("g_timeout_add_once") && ui_gtk_function("gtk_switch_set_state");
-    if (gtk)
-        ui_check(mitsuami_set_native_tweak(tweaked, delay_state, NULL), "native tweak");
-    ui_add(section, setting(ui_text("Plain"), a_switch("Plain", true, true)), setting(ui_text("Tweaked"), tweaked),
-           ui_caption(gtk ? "GTK: state-set delays the switch's state by a second after it's flipped, as GNOME "
-                            "shows a setting that takes time to apply."
-                          : "This port sets it on GTK only."),
-           0);
-    return section;
-}
-
-uint32_t page_switch(void)
-{
-    uint32_t page = ui_page();
-    ui_add(page, gallery(), playground(), platform_option(), 0);
-    return page;
+void page_switch(Showcase* app, MimiNode parent) {
+  (void)app;
+  Page* p = ui_new(sizeof *p);
+  MimiNode page = ui_page(parent, p, NULL);
+  gallery(page);
+  playground(p, page);
+  platform_option(&p->qt, &p->winui, page);
 }
