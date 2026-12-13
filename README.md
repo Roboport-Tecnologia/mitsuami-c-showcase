@@ -33,7 +33,7 @@ Built on Qt (`-DMITSUAMI_KDE=ON`), the same runs use Qt's offscreen
 platform instead: `scripts/capture.sh --qt build/showcase shots`, and
 `ctest` does that on its own.
 
-All 47 pages are ported, each doing what its Rust page does on every
+All 48 pages are ported, each doing what its Rust page does on every
 platform. Their "A platform option" sections set the platform's own
 options through its native tweak, as the Rust pages do: GTK's by calling
 GTK functions the process already has (`ui_gtk_add_class`,

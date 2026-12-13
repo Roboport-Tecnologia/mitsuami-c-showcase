@@ -61,6 +61,7 @@ static const Example images[] = {
 
 static const Example containers[] = {
     {"Group", page_group},
+    {"Grid", page_grid},
     {"Separator", page_separator},
     {"List", page_list},
     {"Moving rows", page_row_moves},

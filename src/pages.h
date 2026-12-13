@@ -46,6 +46,7 @@ void page_hover(Showcase* app, MimiNode parent);
 void page_list(Showcase* app, MimiNode parent);
 void page_icon(Showcase* app, MimiNode parent);
 void page_group(Showcase* app, MimiNode parent);
+void page_grid(Showcase* app, MimiNode parent);
 void page_image(Showcase* app, MimiNode parent);
 void page_file_icon(Showcase* app, MimiNode parent);
 void page_launch(Showcase* app, MimiNode parent);
