@@ -49,7 +49,6 @@ typedef struct {
   MimiNode window;
   Path path;
   Paths back, forward, trashed;
-  char selected[16];
   MimiNode title, list, log;
 } Page;
 
@@ -65,6 +64,16 @@ static const char* name_of(MimiRowKey key) {
   if (key < 1 || depth >= UI_LEN(levels) || index >= UI_LEN(levels[0]))
     return NULL;
   return levels[depth][index];
+}
+
+/* The selected row's name, or NULL: read from the list, which drops a
+   selected row the app takes out without saying so. */
+static const char* selected_name(const Page* p) {
+  uint32_t count = 0;
+  MimiRowKey* rows = mimiGetRowSelectionAlloc(p->list, &count);
+  const char* name = rows && count ? name_of(rows[0]) : NULL;
+  free(rows);
+  return name;
 }
 
 static MimiBool32 same(const Path* a, const Path* b) {
@@ -85,7 +94,7 @@ enum { OPEN = 1, TRASH, RENAME, BACK, FORWARD, UP, HOME };
 
 /* The window's menus, as the browser's state has them. */
 static void set_menus(Page* p) {
-  MimiBool32 none = p->selected[0] == '\0', top = p->path.depth == 0;
+  MimiBool32 none = selected_name(p) == NULL, top = p->path.depth == 0;
 #if defined(__APPLE__)
   const MimiShortcutModifierFlags primary = MIMI_SHORTCUT_MODIFIER_PRIMARY_BIT;
   MimiShortcut back = {MIMI_KEY_CHARACTER, '[', primary},
@@ -146,7 +155,6 @@ static void show(Page* p) {
 }
 
 static void deselect(Page* p) {
-  p->selected[0] = '\0';
   ui_check(mimiSetRowSelection(p->list, 0, NULL), "selection");
 }
 
@@ -158,20 +166,22 @@ static void go(Page* p, Path to) {
 }
 
 static void chosen(Page* p, uint32_t id) {
+  const char* selected = selected_name(p);
   switch (id) {
     case OPEN:
-      if (p->selected[0]) go(p, child(&p->path, p->selected));
+      if (selected) go(p, child(&p->path, selected));
       break;
     case TRASH:
-      if (p->selected[0]) {
-        Path item = child(&p->path, p->selected);
+      if (selected) {
+        Path item = child(&p->path, selected);
         push(&p->trashed, &item);
       }
       deselect(p);
       mimiSetText(p->log, "Moved to the Trash.");
       break;
     case RENAME:
-      mimiSetTextf(p->log, MIMI_TEXT_PROPERTY_TEXT, "Rename %s.", p->selected);
+      mimiSetTextf(p->log, MIMI_TEXT_PROPERTY_TEXT, "Rename %s.",
+                   selected ? selected : "");
       break;
     case BACK:
       if (!p->back.count) break;
@@ -214,8 +224,6 @@ static void list_event(void* user, MimiNode node,
       mimiEventAsRowSelectionChanged(event);
   const MimiEventDataRowActivated* activated = mimiEventAsRowActivated(event);
   if (changed) {
-    const char* name = changed->rowCount ? name_of(changed->rows[0]) : NULL;
-    snprintf(p->selected, sizeof p->selected, "%s", name ? name : "");
     set_menus(p);
   } else if (activated && name_of(activated->row)) {
     go(p, child(&p->path, name_of(activated->row)));
