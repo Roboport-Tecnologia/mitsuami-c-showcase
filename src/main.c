@@ -3,7 +3,6 @@
    and the page chosen beside it is built from C. Leaving a page destroys
    it, and the page keeps nothing once it's gone. */
 
-#include <locale.h>
 #if defined(__APPLE__)
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -325,10 +324,6 @@ static void capture_shown(void* user, MimiNode node,
 }
 
 static void setup(Showcase* app, MimiInstance instance) {
-  /* GTK sets the C library's locale from the environment, which gives
-     printf a decimal comma in some languages; the pages format numbers as
-     the Rust pages do, with a point. */
-  setlocale(LC_NUMERIC, "C");
 #ifdef _WIN32
   /* NavigationView keeps its pane open from 1008 wide. */
   float width = 856;
@@ -338,7 +333,8 @@ static void setup(Showcase* app, MimiInstance instance) {
   app->window =
       mimiWindow(instance, "mitsuami showcase",
                  .flags = MIMI_WINDOW_CREATE_DESTROY_ON_CLOSE_BIT,
-                 .userData = ui_on(window_event, app), .size = {width, 640});
+                 .userData = ui_on(window_event, app), .size = {width, 640},
+                 .sizing = MIMI_WINDOW_SIZING_FIXED);
   make_sidebar(app);
   /* No least height: the page's scroll view would grow past the window
      instead of scrolling. */

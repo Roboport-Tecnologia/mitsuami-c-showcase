@@ -16,6 +16,12 @@ with its C helpers, `mitsuami_helpers.h`.
   parent, the text and the userData: the generated order changes, and C
   turns a flag into a float field without a word (a list's moveFlags
   once became its estimatedRowHeight, and its rows couldn't be dragged).
+  Name an enum field whose value matters even when it's the default: what
+  0 means can change (a window's sizing became fit-the-content).
+- Don't set the C library's locale: GTK and mitsuami format numbers in the
+  user's, as in Rust. A number a page formats itself with printf goes
+  through `ui_point`, so it has a point whatever the locale, as Rust's
+  `format!` does.
 - When a page needs something the C API lacks, add it to mitsuami-ffi
   (`../mitsuami`, branch `c-api`): follow mitsuami's CLAUDE.md and its
   `crates/mitsuami-ffi/DESIGN.md`. A page waits until the API has what it

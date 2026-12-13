@@ -145,6 +145,11 @@ void* ui_gtk_function(const char* name);
 /* The function `name` of an extension the instance enabled, or NULL. */
 PFN_mimiVoidFunction ui_proc(MimiNode node, const char* name);
 
+/* A number printf wrote, alone, with the locale's decimal separator
+   written as a point, in place: as Rust's format! writes it whatever the
+   locale. Gives `number`. (What GTK and mitsuami format follows the
+   locale, as in Rust.) */
+char* ui_point(char* number);
 /* Cuts the Unicode white space off both ends of `text`, in place, as
    Rust's str::trim: the trimmed text starts at the pointer returned. */
 char* ui_trim(char* text);

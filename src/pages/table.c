@@ -54,8 +54,12 @@ static void human_size(unsigned long long bytes, char* out, size_t size) {
     snprintf(out, size, "%llu bytes", bytes);
   else if (bytes < 1000000)
     snprintf(out, size, "%.0f KB", bytes / 1e3);
-  else
-    snprintf(out, size, "%.1f MB", bytes / 1e6);
+  else {
+    /* With a point, as Rust's format! writes it. */
+    char megabytes[32];
+    snprintf(megabytes, sizeof megabytes, "%.1f", bytes / 1e6);
+    snprintf(out, size, "%s MB", ui_point(megabytes));
+  }
 }
 
 enum { LANE, NAME, SIZE, KIND, MODIFIED };

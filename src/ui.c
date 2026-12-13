@@ -1,5 +1,6 @@
 #include "ui.h"
 
+#include <locale.h>
 #include <mitsuami/mitsuami_rop_appkit_native.h>
 #include <mitsuami/mitsuami_rop_gtk_native.h>
 #include <mitsuami/mitsuami_rop_qt_native.h>
@@ -255,6 +256,17 @@ static size_t space_at(const char* s) {
   if (u[0] == 0xE2 && u[1] == 0x81 && u[2] == 0x9F) return 3;
   if (u[0] == 0xE3 && u[1] == 0x80 && u[2] == 0x80) return 3;
   return 0;
+}
+
+char* ui_point(char* number) {
+  const char* separator = localeconv()->decimal_point;
+  size_t n = strlen(separator);
+  char* at = n ? strstr(number, separator) : NULL;
+  if (at && !(n == 1 && *at == '.')) {
+    *at = '.';
+    memmove(at + 1, at + n, strlen(at + n) + 1);
+  }
+  return number;
 }
 
 char* ui_trim(char* text) {

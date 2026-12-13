@@ -514,11 +514,16 @@ static void let_go(Shared* r) {
 static void rust_float(char* out, size_t size, float v, bool debug) {
   if (isfinite(v) && v == truncf(v) && fabsf(v) < 1e16f) {
     snprintf(out, size, debug ? "%.1f" : "%.0f", v);
+    ui_point(out);
     return;
   }
   for (int digits = 1; digits <= 9; digits++) {
     snprintf(out, size, "%.*g", digits, v);
-    if (strtof(out, NULL) == v) return;
+    /* Read back in the locale it was written in, then given a point. */
+    if (strtof(out, NULL) == v) {
+      ui_point(out);
+      return;
+    }
   }
 }
 
@@ -1219,9 +1224,11 @@ static void draw(Shared* r) {
       char scale_text[32];
       rust_float(scale_text, sizeof scale_text, size.scale, false);
       double end = seconds();
-      fprintf(stderr, "%u \xC3\x97 %u @%sx: %.1f frames a second\n",
+      char rate[32];
+      snprintf(rate, sizeof rate, "%.1f", frames / (end - since));
+      fprintf(stderr, "%u \xC3\x97 %u @%sx: %s frames a second\n",
               (unsigned)size.width, (unsigned)size.height, scale_text,
-              frames / (end - since));
+              ui_point(rate));
       frames = 0;
       since = end;
     }
