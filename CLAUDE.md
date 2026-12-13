@@ -12,7 +12,10 @@ with its C helpers, `mitsuami_helpers.h`.
   (`mimiButton(row, "Save", on)`), typed setters (`mimiSetLabel`), event
   casts (`mimiEventAsClicked`), `MIMI_MENU_ITEM`. A raw `mimi*` call only
   where no helper exists (timers, requests, the instance). Nodes are made
-  top-down, in their parent.
+  top-down, in their parent. Pass a constructor's fields by name past the
+  parent, the text and the userData: the generated order changes, and C
+  turns a flag into a float field without a word (a list's moveFlags
+  once became its estimatedRowHeight, and its rows couldn't be dragged).
 - When a page needs something the C API lacks, add it to mitsuami-ffi
   (`../mitsuami`, branch `c-api`): follow mitsuami's CLAUDE.md and its
   `crates/mitsuami-ffi/DESIGN.md`. A page waits until the API has what it

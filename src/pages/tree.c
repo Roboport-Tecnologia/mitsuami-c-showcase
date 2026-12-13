@@ -147,7 +147,7 @@ static void project_row(MimiNode tree, MimiNode row, MimiRowKey key,
 }
 
 static void project_tree(MimiNode parent, MimiListStyle style) {
-  MimiNode tree = mimiTree(parent, NULL, 0, .pfnBuildRow = project_row,
+  MimiNode tree = mimiTree(parent, NULL, .pfnBuildRow = project_row,
                            .height = UI_PT(180), .grow = 1);
   /* Nothing is bound to its selection, so it has none, as in Rust. */
   mimiSetSelectionMode(tree, MIMI_SELECTION_MODE_NONE);
@@ -574,10 +574,10 @@ static void playground(Page* p, MimiNode page) {
       mimiSwitch(buttons, "Select several rows", ui_on(several_toggled, p));
   mimiSetChecked(several, MIMI_TRUE);
 
-  p->tree =
-      mimiTree(section, ui_on(tree_event, p),
-               MIMI_ROW_MOVE_ONTO_ROWS_BIT | MIMI_ROW_MOVE_BETWEEN_ROWS_BIT,
-               .pfnBuildRow = playground_row, .height = UI_PT(220));
+  p->tree = mimiTree(
+      section, ui_on(tree_event, p),
+      .moveFlags = MIMI_ROW_MOVE_ONTO_ROWS_BIT | MIMI_ROW_MOVE_BETWEEN_ROWS_BIT,
+      .pfnBuildRow = playground_row, .height = UI_PT(220));
   mimiSetSelectionMode(p->tree, MIMI_SELECTION_MODE_MULTIPLE);
   mimiSetListStyle(p->tree, MIMI_LIST_STYLE_FRAMED);
   p->caption = ui_caption(section, "");

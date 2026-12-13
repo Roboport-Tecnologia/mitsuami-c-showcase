@@ -90,7 +90,7 @@ static void fruit_row(MimiNode list, MimiNode parent, MimiRowKey key,
 /* The fruit, its rows selectable as `mode` says. */
 static MimiNode fruit_list(MimiNode parent, MimiListStyle style,
                            MimiSelectionMode mode, float grow) {
-  MimiNode list = mimiList(parent, NULL, 0, .pfnBuildRow = fruit_row,
+  MimiNode list = mimiList(parent, NULL, .pfnBuildRow = fruit_row,
                            .height = UI_PT(140), .grow = grow);
   mimiSetListStyle(list, style);
   mimiSetSelectionMode(list, mode);
@@ -209,8 +209,8 @@ static void playground(Page* p, MimiNode page) {
   MimiNode several =
       mimiSwitch(several_row, "Select several", ui_on(several_toggled, p));
   mimiSetChecked(several, MIMI_TRUE);
-  p->list = mimiList(section, ui_on(list_event, p), 0,
-                     .pfnBuildRow = numbered_row, .height = UI_PT(160));
+  p->list = mimiList(section, ui_on(list_event, p), .pfnBuildRow = numbered_row,
+                     .height = UI_PT(160));
   mimiSetSelectionMode(p->list, MIMI_SELECTION_MODE_MULTIPLE);
   mimiSetListStyle(p->list, MIMI_LIST_STYLE_FRAMED);
   p->caption = ui_caption(section, "");

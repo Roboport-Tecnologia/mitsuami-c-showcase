@@ -168,7 +168,8 @@ static void groups(Repos* r, MimiNode parent) {
   MimiNode col = column(parent, "Groups");
   /* Moved rows just take their new places: XAML's list view slid and
      faded every row in again after each move. */
-  r->list = mimiList(col, ui_on(groups_moved, r), MIMI_ROW_MOVE_ONTO_ROWS_BIT,
+  r->list = mimiList(col, ui_on(groups_moved, r),
+                     .moveFlags = MIMI_ROW_MOVE_ONTO_ROWS_BIT,
                      .flags = MIMI_ROWS_CREATE_NO_ROW_ANIMATIONS_BIT,
                      .pfnBuildRow = group_row, .grow = 1);
   mimiSetListStyle(r->list, MIMI_LIST_STYLE_FRAMED);
@@ -266,10 +267,10 @@ static void songs(State* s, MimiNode parent) {
   s->up = (Step){p, false};
   s->down = (Step){p, true};
   MimiNode col = column(parent, "Playlist");
-  p->list =
-      mimiList(col, ui_on(playlist_event, p), MIMI_ROW_MOVE_BETWEEN_ROWS_BIT,
-               .flags = MIMI_ROWS_CREATE_NO_ROW_ANIMATIONS_BIT,
-               .pfnBuildRow = song_row, .grow = 1);
+  p->list = mimiList(col, ui_on(playlist_event, p),
+                     .moveFlags = MIMI_ROW_MOVE_BETWEEN_ROWS_BIT,
+                     .flags = MIMI_ROWS_CREATE_NO_ROW_ANIMATIONS_BIT,
+                     .pfnBuildRow = song_row, .grow = 1);
   mimiSetSelectionMode(p->list, MIMI_SELECTION_MODE_MULTIPLE);
   mimiSetListStyle(p->list, MIMI_LIST_STYLE_FRAMED);
   MimiNode buttons = ui_row(col, MIMI_SPACING_SM);
