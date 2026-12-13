@@ -5,10 +5,15 @@
    - "Anything" takes any file, but no folders.
    - What was dropped is listed under them, newest first. Dragging isn't
      reachable from the keyboard or a screen reader, so "Add…" opens the
-     platform's file dialog as the other way in.
+     platform's file dialog as the other way in: disc images first, and
+     every file as a second filter, so one the types miss can still be
+     chosen. It opens in the folder the last files came from.
    Paths are the platform's bytes, shown as they come (on Windows, WTF-8). */
 
+#include <stdlib.h>
+
 #include "pages.h"
+#include "paths.h"
 
 static const char* const titles[] = {"Disc images", "Anything"};
 static const char* const disc_extensions[] = {"iso", "cue"};
@@ -27,6 +32,9 @@ struct State {
   /* The list's lines are its nodes, after "Nothing yet". */
   MimiNode list, nothing;
   Zone zones[UI_LEN(titles)];
+  /* Where the last files chosen were (NULL at first): the dialog opens
+     there next. */
+  char* last_folder;
 };
 
 /* A line, first in the list: newest first. The lines before it stay. */
@@ -67,6 +75,10 @@ static void added(void* user, MimiNode node,
   const MimiEventDataFileDialogAnswered* answer =
       mimiEventAsFileDialogAnswered(event);
   if (!answer || answer->outcome != MIMI_REQUEST_OUTCOME_COMPLETED) return;
+  if (answer->pathCount) {
+    free(s->last_folder);
+    s->last_folder = paths_parent(answer->paths[0]);
+  }
   for (uint32_t i = answer->pathCount; i-- > 0;)
     add_line(s, "Added", answer->paths[i]);
 }
@@ -75,11 +87,13 @@ static void add(void* user, MimiNode node,
                 const MimiEventDataBaseHeader* event) {
   State* s = user;
   if (!mimiEventAsClicked(event)) return;
-  const MimiFileFilter filter = {
-      .type = MIMI_TYPE_FILE_FILTER,
-      .name = "Disc images",
-      .extensionCount = UI_LEN(disc_extensions),
-      .extensions = disc_extensions,
+  const MimiFileFilter filters[] = {
+      {.type = MIMI_TYPE_FILE_FILTER,
+       .name = "Disc images",
+       .extensionCount = UI_LEN(disc_extensions),
+       .extensions = disc_extensions},
+      /* No extensions: every file. */
+      {.type = MIMI_TYPE_FILE_FILTER, .name = "All files"},
   };
   MimiOpenFileDialogInfo info = {
       .type = MIMI_TYPE_OPEN_FILE_DIALOG_INFO,
@@ -87,8 +101,9 @@ static void add(void* user, MimiNode node,
       .userData = ui_request(node, added, s),
       .flags = MIMI_OPEN_FILE_DIALOG_MULTIPLE_BIT,
       .title = "Add disc images",
-      .filterCount = 1,
-      .filters = &filter,
+      .startFolder = s->last_folder,
+      .filterCount = UI_LEN(filters),
+      .filters = filters,
   };
   ui_check(mimiShowOpenFileDialog(ui_instance(node), &info, NULL), "open file");
 }
@@ -104,11 +119,19 @@ static void zone(State* s, MimiNode parent, size_t index, const char* hint,
                    mimiColorSemantic(MIMI_SEMANTIC_COLOR_SECONDARY_LABEL));
 }
 
+static void gone(void* user, MimiNode node,
+                 const MimiEventDataBaseHeader* event) {
+  (void)node;
+  (void)event;
+  State* s = user;
+  free(s->last_folder);
+}
+
 void page_file_drop(Showcase* app, MimiNode parent) {
   State* s = ui_new(sizeof *s);
   s->app = app;
   /* The page fills the window, and the list what the rest leaves. */
-  MimiNode outer = ui_page(parent, s, NULL);
+  MimiNode outer = ui_page(parent, s, gone);
   mimiSetGrow(outer, 1);
   MimiNode page = mimiColumn(outer, .gap = UI_SP(LG), .grow = 1);
   /* The zones stretch to the same height. */

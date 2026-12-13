@@ -3,7 +3,10 @@
      button sends it; past 280 characters the message has an error, and
      can't be sent;
    - a build log, in the monospace text style: Start adds a line every
-     quarter second (a timer), and the log keeps its end in view;
+     quarter second (a timer), and the log keeps its end in view.
+     "Save…" opens the platform's save dialog, named build.log, with log
+     files first and every file as a second filter, in the folder it last
+     saved to, and writes the log there;
    - a playground: how many lines tall it is, whether its lines wrap,
      read-only, enabled, and what the text holds.
    - a raw platform setting, on the native text view: GTK's monospace, AppKit's
@@ -11,6 +14,7 @@
      only compiled). */
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +28,7 @@
 #include <mitsuami/mitsuami_rop_winui_native.h>
 
 #include "pages.h"
+#include "paths.h"
 
 #define LIMIT 280
 
@@ -143,7 +148,9 @@ typedef struct {
   size_t length, size;
   unsigned line;
   UiTimer timer;
-  MimiNode area, count, clear, start;
+  /* Where it was last saved, and what came of it (NULL: neither yet). */
+  char *saved_in, *saved;
+  MimiNode window, area, count, clear, save, start;
 } Build;
 
 static bool running(const Build* b) {
@@ -154,8 +161,13 @@ static void show_build(Build* b) {
   mimiSetValue(b->area, b->text);
   unsigned lines = 0;
   for (const char* p = b->text; *p; p++) lines += *p == '\n';
-  mimiSetTextf(b->count, MIMI_TEXT_PROPERTY_TEXT, "%u lines", lines);
+  if (b->saved)
+    mimiSetTextf(b->count, MIMI_TEXT_PROPERTY_TEXT, "%u lines. %s", lines,
+                 b->saved);
+  else
+    mimiSetTextf(b->count, MIMI_TEXT_PROPERTY_TEXT, "%u lines", lines);
   mimiSetEnabled(b->clear, !running(b));
+  mimiSetEnabled(b->save, !running(b) && b->length > 0);
   mimiSetLabel(b->start, running(b) ? "Stop" : "Start");
 }
 
@@ -202,6 +214,71 @@ static void clear_clicked(void* user, MimiNode node,
   show_build(b);
 }
 
+/* What came of a save, for the caption: malloc'd. */
+static char* outcome(const char* format, const char* text) {
+  int size = snprintf(NULL, 0, format, text);
+  char* out = ui_new((size_t)(size > 0 ? size : 0) + 1);
+  snprintf(out, (size_t)size + 1, format, text);
+  return out;
+}
+
+static void saved(void* user, MimiNode node,
+                  const MimiEventDataBaseHeader* event) {
+  (void)node;
+  Build* b = user;
+  const MimiEventDataFileDialogAnswered* answer =
+      mimiEventAsFileDialogAnswered(event);
+  if (!answer || answer->outcome != MIMI_REQUEST_OUTCOME_COMPLETED ||
+      !answer->pathCount)
+    return;
+  const char* path = answer->paths[0];
+  FILE* file = paths_open(path, "wb");
+  bool written = file && fwrite(b->text, 1, b->length, file) == b->length;
+  /* As Rust's io::Error says it: the system's text, then its number. */
+  int error = errno;
+  if (file && fclose(file) != 0 && written) {
+    written = false;
+    error = errno;
+  }
+  free(b->saved);
+  if (written) {
+    b->saved = outcome("Saved to %s", path);
+  } else {
+    char reason[256];
+    snprintf(reason, sizeof reason, "%s (os error %d)", strerror(error), error);
+    b->saved = outcome("Not saved: %s", reason);
+  }
+  free(b->saved_in);
+  b->saved_in = paths_parent(path);
+  show_build(b);
+}
+
+static void save_clicked(void* user, MimiNode node,
+                         const MimiEventDataBaseHeader* event) {
+  Build* b = user;
+  if (!mimiEventAsClicked(event)) return;
+  static const char* const logs[] = {"log", "txt"};
+  const MimiFileFilter filters[] = {
+      {.type = MIMI_TYPE_FILE_FILTER,
+       .name = "Log files",
+       .extensionCount = UI_LEN(logs),
+       .extensions = logs},
+      /* No extensions: every file. */
+      {.type = MIMI_TYPE_FILE_FILTER, .name = "All files"},
+  };
+  MimiSaveFileDialogInfo info = {
+      .type = MIMI_TYPE_SAVE_FILE_DIALOG_INFO,
+      .window = b->window,
+      .userData = ui_request(node, saved, b),
+      .title = "Save build log",
+      .name = "build.log",
+      .startFolder = b->saved_in,
+      .filterCount = UI_LEN(filters),
+      .filters = filters,
+  };
+  ui_check(mimiShowSaveFileDialog(ui_instance(node), &info, NULL), "save file");
+}
+
 static void start_clicked(void* user, MimiNode node,
                           const MimiEventDataBaseHeader* event) {
   (void)node;
@@ -229,7 +306,9 @@ static void build_log(Build* b, MimiNode page) {
   mimiSetTextStyle(b->area, MIMI_TEXT_STYLE_MONOSPACE);
   MimiNode row = ui_row(section, MIMI_SPACING_MD);
   b->count = growing_caption(row);
+  mimiSetMaxLines(b->count, 1);
   b->clear = mimiButton(row, "Clear", ui_on(clear_clicked, b));
+  b->save = mimiButton(row, "Save\xE2\x80\xA6", ui_on(save_clicked, b));
   b->start = mimiButton(row, "Start", ui_on(start_clicked, b));
   show_build(b);
 }
@@ -424,12 +503,14 @@ static void gone(void* user, MimiNode node,
   free(s->form.message);
   free(s->form.sent);
   free(s->build.text);
+  free(s->build.saved_in);
+  free(s->build.saved);
   free(s->play.text);
 }
 
 void page_text_area(Showcase* app, MimiNode parent) {
-  (void)app;
   State* s = ui_new(sizeof *s);
+  s->build.window = showcase_window(app);
   MimiNode page = ui_page(parent, s, gone);
   feedback(&s->form, page);
   build_log(&s->build, page);

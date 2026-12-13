@@ -137,6 +137,27 @@ char* paths_example_folder(const char* name) {
   return path;
 }
 
+char* paths_parent(const char* path) {
+  size_t n = strlen(path);
+  /* The last part, past any separators it ends with. */
+  while (n > 1 && paths_is_separator(path[n - 1])) n--;
+  while (n && !paths_is_separator(path[n - 1])) n--;
+  if (n == 0 || path[n] == '\0') return NULL;
+  /* The folder: up to the separators before the last part, a root
+     keeping its own ("/a" is in "/", "C:\\a" in "C:\\"). */
+  size_t end = n;
+  while (end > 0 && paths_is_separator(path[end - 1])) end--;
+  if (end == 0) end = 1;
+#if defined(_WIN32)
+  else if (end == 2 && path[1] == ':')
+    end = 3;
+#endif
+  char* parent = ui_new(end + 1);
+  memcpy(parent, path, end);
+  parent[end] = '\0';
+  return parent;
+}
+
 char* paths_home(void) {
 #if defined(_WIN32)
   const wchar_t* home = _wgetenv(L"USERPROFILE");

@@ -20,6 +20,9 @@ bool paths_is_separator(char c);
    shared by every user; $TMPDIR (or /tmp) on macOS and the temporary
    folder on Windows, as temp_dir. */
 char* paths_example_folder(const char* name);
+/* The folder `path` is in, as Path::parent: NULL for a path with no
+   folder in it (a bare name, or the root). */
+char* paths_parent(const char* path);
 /* The home folder, as home_dir: HOME, or the user's entry, on Unix;
    USERPROFILE on Windows. NULL without one. */
 char* paths_home(void);
