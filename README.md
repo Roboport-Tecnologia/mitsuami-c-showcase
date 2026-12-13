@@ -14,7 +14,14 @@ build/showcase
 
 CMake builds libmitsuami from a checkout beside this one. To use another
 checkout, pass `-DMITSUAMI_SOURCE_DIR=<path>`. Building needs what
-libmitsuami needs: Rust, and GTK 4 on Linux.
+libmitsuami needs: Rust, and GTK 4 on Linux, or Qt 6 and Kirigami with
+`-DMITSUAMI_KDE=ON`. The GPU surface page draws on Linux where EGL's,
+OpenGL ES's, wayland-egl's and X11's development files are found.
+
+The pages use only the C API's calls and libmitsuami's helpers, through
+`src/ui.c`'s small layer: a handler per node, a page's state owned by its
+node, and the showcase's page and section layout. Nothing keeps global
+state.
 
 When a page needed something the C API lacked, the API gained it: the
 showcase decided which parts of the API were added first.
@@ -27,7 +34,8 @@ messenger aborts on any error).
 `scripts/check-memory.sh build/showcase` does the same under valgrind and
 fails on any memory error (minutes). `scripts/check-windows.sh` compiles
 every file for Windows with MinGW, for the `_WIN32` code nothing here
-runs.
+runs (pass the build's staged include folder if it isn't
+`build/libmitsuami/stage/include`).
 
 Built on Qt (`-DMITSUAMI_KDE=ON`), the same runs use Qt's offscreen
 platform instead: `scripts/capture.sh --qt build/showcase shots`, and
@@ -53,7 +61,8 @@ Only Linux has run, on GTK and on Qt. The Windows code compiles with
 MinGW; the macOS code has only been checked against stand-in Objective-C
 headers. Neither has run.
 
-`SHOWCASE_PAGE=<title>` opens the showcase on that page.
+`SHOWCASE_PAGE=<title>` opens the showcase on that page (on a Broadway
+display, that page then takes no input: open it from the sidebar).
 `SHOWCASE_FOLDER=<folder>` starts the File icon page there instead of in
 the home folder; `scripts/capture.sh` points it at this checkout.
 `SHOWCASE_CAPTURE_WAIT=<ms>` is how long a capture waits for each page to

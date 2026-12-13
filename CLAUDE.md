@@ -29,13 +29,28 @@ with its C helpers, `mitsuami_helpers.h`.
   `src/paths.c` holds paths as Rust's std has them (WTF-8 and the W calls
   on Windows), for the Files pages. The shell (`src/main.c`) gives a
   page its window and the window's and app's events (`showcase_listen`).
-- A page's "A platform option" sets the GTK option the Rust page's GTK
-  tweak sets, through `MIMI_ROP_gtk_native`'s `mimiSetGtkTweakROP`:
-  `ui_gtk_add_class`, `ui_gtk_set_int`, or a tweak of its own
-  (`ui_gtk_tweak`) calling `ui_gtk_function`'s pointers. Look GTK up in
-  the process rather than build against it, and say "GTK only" where it
-  isn't there. A tweak runs again after each prop change: keep it
-  idempotent.
+- A page's "A platform option" sets what the Rust page's tweak sets on
+  each platform, with the Rust page's caption for it:
+  - GTK: `ui_gtk_add_class`, `ui_gtk_set_int`, or a tweak of its own
+    (`ui_gtk_tweak`) calling `ui_gtk_function`'s pointers. GTK is looked
+    up in the process, never built against.
+  - AppKit: `ui_appkit_tweak`, with `objc_msgSend` cast to each call's
+    exact signature.
+  - Qt (`SHOWCASE_KDE`): `ui_qt_tweak`, calling
+    `mimiSetQt*PropertyROP`, `mimiFindQtObjectROP` and
+    `mimiGetQtObjectPropertyROP`.
+  - WinUI: `ui_winui_tweak`, calling `mimiSetWinUiPropertyROP` (a XAML
+    property by name, its value in XAML's syntax) and
+    `mimiMergeWinUiResourcesROP`.
+
+  A tweak may make no `mimi*` call: look the extension's functions up
+  with `ui_proc` while the page is built and hand them to it in the
+  page's state. Where a platform's extension isn't there, the caption
+  says "This port doesn't set it here." A tweak runs again after each
+  prop change: keep it idempotent.
+- An icon is `UI_ICON(macos, gtk, kde, windows)`: an SF Symbol, a GTK
+  symbolic name, the Breeze name the Rust page uses on KDE, a Segoe
+  Fluent glyph.
 - A native tweak is also a probe: hand it a function that prints the
   widget's tree or size, to see what GTK made of a node.
 - Check a page by eye: `scripts/capture.sh build/showcase <folder>`, then
@@ -44,11 +59,27 @@ with its C helpers, `mitsuami_helpers.h`.
 - `scripts/check-memory.sh build/showcase` captures every page under
   valgrind and fails on any memory error: run it after touching a page's
   callbacks or lifetimes (minutes).
-- Laid out by clang-format (`.clang-format`, Google's). Builds clean with
-  `-Wall -Wextra -pedantic`, with GCC and clang;
-  `scripts/check-windows.sh` compiles every file for Windows (MinGW), for
-  the `_WIN32` paths. Nothing has run on macOS or Windows.
+- A build on Qt (`-DMITSUAMI_KDE=ON`, Qt 6 and Kirigami) runs here too:
+  `scripts/check-pages.sh --qt`, `scripts/capture.sh --qt`, or a page
+  with `QT_QPA_PLATFORM=offscreen SHOWCASE_PAGE=<title>`. Check every
+  KDE option on it.
+- The GPU surface page draws with EGL only where its build found EGL's
+  development files (`SHOWCASE_EGL`), and not on Broadway or Qt's
+  offscreen platform: check it on a private headless compositor (sway),
+  never on the user's own display. `src/pages/gpu_scene.h` is generated
+  from `gpu_scene.glsl` by `scripts/gen-gpu-scene.py`.
+- Laid out by clang-format (`.clang-format`, Google's;
+  `.clang-format-ignore` keeps generated files out). Builds clean with
+  `-Wall -Wextra -pedantic`, with GCC and clang, also with
+  `-DSHOWCASE_KDE` and `-DSHOWCASE_EGL`; `scripts/check-windows.sh
+  <stage include folder>` compiles every file for Windows (MinGW), for
+  the `_WIN32` paths. Nothing has run on macOS or Windows: their code is
+  written to the Rust page's calls and checked by compiling only.
 - `SHOWCASE_PAGE=<title>` opens the showcase on a page. To click through
   the whole window, run it on a Broadway display and drive
-  `http://127.0.0.1:<8080 + display>` with Playwright by coordinates.
+  `http://127.0.0.1:<8080 + display>` with Playwright by coordinates, in
+  one browser session: the showcase loses its display when the browser
+  disconnects. On Broadway a page opened with `SHOWCASE_PAGE` takes no
+  input (it does in a real window): reach it from the sidebar instead,
+  scrolling it with the mouse wheel.
 - Commits: imperative, plain subjects. Tags are signed.
