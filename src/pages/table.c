@@ -208,9 +208,10 @@ static void build_cell(MimiNode table, MimiNode cell, MimiRowKey key,
   char text[64];
   switch (column) {
     case LANE: {
-      MimiNode lane = mimiDrawn(cell, ui_on(NULL, (void*)(uintptr_t)kind),
-                                {files->lane, files->lane}, 0, draw_lane,
-                                .grow = 1, .alignSelf = MIMI_ALIGN_STRETCH);
+      MimiNode lane =
+          mimiDrawn(cell, .userData = ui_on(NULL, (void*)(uintptr_t)kind),
+                    .size = {files->lane, files->lane}, .pfnDraw = draw_lane,
+                    .grow = 1, .alignSelf = MIMI_ALIGN_STRETCH);
       mimiSetA11yRole(lane, MIMI_A11Y_ROLE_IMAGE);
       break;
     }
@@ -343,7 +344,7 @@ static MimiNode files_table(MimiNode parent, Files* f, UiHandler handler,
   };
   f->sort_column = NAME;
   f->order = MIMI_SORT_ORDER_ASCENDING;
-  MimiPlatformMetrics metrics;
+  MimiPlatformMetrics metrics = {.type = MIMI_TYPE_PLATFORM_METRICS};
   ui_check(mimiGetPlatformMetrics(ui_instance(parent), &metrics), "metrics");
   f->lane = roundf(metrics.bodySize);
   f->table =
