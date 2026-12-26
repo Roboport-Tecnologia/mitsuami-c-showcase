@@ -263,7 +263,7 @@ static void platform_option(Page* p, MimiNode page) {
       p->set_property && ui_winui_tweak(list, select_on_space, &p->set_property)
           ? "WinUI: SingleSelectionFollowsFocus off lets the arrow keys move "
             "without selecting; Space selects."
-          : "This port doesn't set it here.";
+          : ui_no_winui();
 #elif defined(SHOWCASE_KDE)
   p->set_bool =
       (PFN_mimiSetQtBoolPropertyROP)ui_proc(list, "mimiSetQtBoolPropertyROP");

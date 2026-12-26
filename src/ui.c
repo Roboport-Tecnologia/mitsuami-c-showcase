@@ -354,9 +354,15 @@ bool ui_winui_tweak(MimiNode node,
                     void* user) {
   PFN_mimiSetWinUiTweakROP set =
       (PFN_mimiSetWinUiTweakROP)ui_proc(node, "mimiSetWinUiTweakROP");
-  if (!set) return false;
+  if (!set || mimiGetToolkit() != MIMI_TOOLKIT_WINUI) return false;
   ui_check(set(node, tweak, user), "native tweak");
   return true;
+}
+
+const char* ui_no_winui(void) {
+  return mimiGetToolkit() == MIMI_TOOLKIT_WIN32
+             ? "Win32: no option shown here yet."
+             : "This port doesn't set it here.";
 }
 
 static void add_class(MimiNode node, void* widget, void* user) {

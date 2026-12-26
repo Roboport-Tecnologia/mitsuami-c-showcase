@@ -463,7 +463,7 @@ static void platform_option(PFN_mimiSetQtIntPropertyROP* qt,
   const char* about = *winui && ui_winui_tweak(tweaked, header, winui)
                           ? "WinUI: Header draws a caption above the text box, "
                             "WinUI's own way to label it."
-                          : "This port doesn't set it here.";
+                          : ui_no_winui();
 #elif defined(SHOWCASE_KDE)
   *qt =
       (PFN_mimiSetQtIntPropertyROP)ui_proc(tweaked, "mimiSetQtIntPropertyROP");

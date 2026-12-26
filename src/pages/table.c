@@ -331,7 +331,7 @@ static MimiNode files_table(MimiNode parent, Files* f, UiHandler handler,
   /* WinUI's header pads its title more, and keeps room for the sort
      glyph. */
 #ifdef _WIN32
-  float lane = 72;
+  float lane = mimiGetToolkit() == MIMI_TOOLKIT_WINUI ? 72 : 44;
 #else
   float lane = 44;
 #endif
@@ -443,7 +443,7 @@ static void platform_option(Page* p, MimiNode page) {
               ui_winui_tweak(table, select_on_space, &p->set_property)
           ? "WinUI: SingleSelectionFollowsFocus off lets the arrow keys move "
             "without selecting; Space selects."
-          : "This port doesn't set it here.";
+          : ui_no_winui();
 #elif defined(SHOWCASE_KDE)
   p->set_bool =
       (PFN_mimiSetQtBoolPropertyROP)ui_proc(table, "mimiSetQtBoolPropertyROP");

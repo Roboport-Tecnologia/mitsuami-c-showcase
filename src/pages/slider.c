@@ -216,7 +216,7 @@ static void platform_option(Page* p, MimiNode page) {
   const char* about = p->winui && ui_winui_tweak(tweaked, ticks, &p->winui)
                           ? "WinUI: TickFrequency and TickPlacement draw tick "
                             "marks at every step."
-                          : "This port doesn't set it here.";
+                          : ui_no_winui();
 #elif defined(SHOWCASE_KDE)
   p->qt =
       (PFN_mimiSetQtIntPropertyROP)ui_proc(tweaked, "mimiSetQtIntPropertyROP");

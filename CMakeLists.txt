@@ -9,6 +9,11 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
 set(MITSUAMI_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../libmitsuami" CACHE PATH "A libmitsuami checkout")
+# GTK alone on Linux, as the Rust showcase: libmitsuami's own default has
+# Kirigami too, and the pages are compiled for one toolkit.
+if(UNIX AND NOT APPLE AND NOT MITSUAMI_KDE AND "${MITSUAMI_TOOLKIT}" STREQUAL "")
+  set(MITSUAMI_TOOLKIT gtk)
+endif()
 add_subdirectory("${MITSUAMI_SOURCE_DIR}" libmitsuami)
 
 file(GLOB PAGES CONFIGURE_DEPENDS src/pages/*.c)

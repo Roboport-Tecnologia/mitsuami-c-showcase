@@ -191,7 +191,7 @@ static void platform_option(State* s, MimiNode page) {
   const char* about =
       s->set_property && ui_winui_tweak(tweaked, paused, &s->set_property)
           ? "WinUI: ShowPaused draws the bar in its paused state."
-          : "This port doesn't set it here.";
+          : ui_no_winui();
 #elif defined(SHOWCASE_KDE)
   s->get_object = (PFN_mimiGetQtObjectPropertyROP)ui_proc(
       tweaked, "mimiGetQtObjectPropertyROP");

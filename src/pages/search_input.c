@@ -383,7 +383,7 @@ static void platform_option(Delay* d, Counter* plain_counter,
   const char* about = *winui && ui_winui_tweak(tweaked, header, winui)
                           ? "WinUI: Header draws a caption above the search "
                             "box, WinUI's own way to label it."
-                          : "This port doesn't set it here.";
+                          : ui_no_winui();
 #elif defined(SHOWCASE_KDE)
   *qt = (PFN_mimiSetQtBoolPropertyROP)ui_proc(tweaked,
                                               "mimiSetQtBoolPropertyROP");

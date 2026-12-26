@@ -210,7 +210,7 @@ static void platform_option(PFN_mimiSetQtRealPropertyROP* qt,
       (PFN_mimiSetWinUiPropertyROP)ui_proc(tweaked, "mimiSetWinUiPropertyROP");
   const char* about = *winui && ui_winui_tweak(tweaked, corner_radius, winui)
                           ? "WinUI: a CornerRadius of 10 makes the box round."
-                          : "This port doesn't set it here.";
+                          : ui_no_winui();
 #elif defined(SHOWCASE_KDE)
   *qt = (PFN_mimiSetQtRealPropertyROP)ui_proc(tweaked,
                                               "mimiSetQtRealPropertyROP");

@@ -186,7 +186,7 @@ static void platform_option(Page* p, MimiNode page) {
       p->set_property && ui_winui_tweak(tweaked, no_inertia, &p->set_property)
           ? "WinUI: IsScrollInertiaEnabled off stops a touch or touchpad "
             "scroll as soon as you let go."
-          : "This port doesn't set it here.";
+          : ui_no_winui();
 #elif defined(SHOWCASE_KDE)
   p->qt.find = (PFN_mimiFindQtObjectROP)ui_proc(tweaked, "mimiFindQtObjectROP");
   p->qt.set_real = (PFN_mimiSetQtRealPropertyROP)ui_proc(

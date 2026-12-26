@@ -172,7 +172,7 @@ static void platform_option(State* s, MimiNode page) {
       s->set_property && ui_winui_tweak(tweaked, valued, &s->set_property)
           ? "WinUI: a ProgressRing can show a value: IsIndeterminate off, at "
             "60 %."
-          : "This port doesn't set it here.";
+          : ui_no_winui();
 #elif defined(SHOWCASE_KDE)
   s->set_real = (PFN_mimiSetQtRealPropertyROP)ui_proc(
       tweaked, "mimiSetQtRealPropertyROP");

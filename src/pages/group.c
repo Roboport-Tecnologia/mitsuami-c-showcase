@@ -5,8 +5,8 @@
    - The CD drive's group has padding of the app's, on top of the
      platform's margins.
    - a raw platform setting on the last group: GTK's activatable class,
-     AppKit's title at the bottom, Qt Quick's flat, WinUI's square corners
-   (untested: only compiled). */
+     AppKit's title at the bottom, Qt Quick's background hidden, WinUI's
+     square corners (untested: only compiled). */
 
 #if defined(__APPLE__)
 #include <objc/message.h>
@@ -28,6 +28,7 @@ typedef struct {
   MimiNode groups[UI_LEN(titles)];
 #if defined(SHOWCASE_KDE)
   /* Looked up as the page is built: a tweak can make no mimi calls. */
+  PFN_mimiGetQtObjectPropertyROP get_object;
   PFN_mimiSetQtBoolPropertyROP set_bool;
 #elif defined(_WIN32)
   /* Looked up as the page is built: a tweak can make no mimi calls. */
@@ -58,8 +59,10 @@ static void tweak(MimiNode node, void* box, void* user) {
 #elif defined(SHOWCASE_KDE)
 static void tweak(MimiNode node, void* box, void* user) {
   (void)node;
-  PFN_mimiSetQtBoolPropertyROP set_bool = *(PFN_mimiSetQtBoolPropertyROP*)user;
-  ui_check(set_bool(box, "flat", MIMI_TRUE), "flat");
+  const State* s = user;
+  void* frame = NULL;
+  ui_check(s->get_object(box, "background", &frame), "background");
+  if (frame) ui_check(s->set_bool(frame, "visible", MIMI_FALSE), "visible");
 }
 #elif defined(_WIN32)
 static void tweak(MimiNode node, void* card, void* user) {
@@ -113,14 +116,17 @@ void page_group(Showcase* app, MimiNode parent) {
   const char* about =
       s->set_property && ui_winui_tweak(option, tweak, &s->set_property)
           ? "WinUI: CornerRadius squares the card's corners."
-          : "This port doesn't set it here.";
+          : ui_no_winui();
 #elif defined(SHOWCASE_KDE)
+  s->get_object = (PFN_mimiGetQtObjectPropertyROP)ui_proc(
+      option, "mimiGetQtObjectPropertyROP");
   s->set_bool =
       (PFN_mimiSetQtBoolPropertyROP)ui_proc(option, "mimiSetQtBoolPropertyROP");
-  const char* about = s->set_bool && ui_qt_tweak(option, tweak, &s->set_bool)
-                          ? "Qt Quick: flat draws the group box without its "
-                            "frame."
-                          : "This port doesn't set it here.";
+  const char* about =
+      s->get_object && s->set_bool && ui_qt_tweak(option, tweak, s)
+          ? "Qt Quick: hiding its background draws the group "
+            "box without its frame."
+          : "This port doesn't set it here.";
 #else
   const char* about = ui_gtk_add_class(option, "activatable")
                           ? "GTK: the activatable class highlights the card "

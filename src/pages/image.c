@@ -304,7 +304,7 @@ static void platform_option(State* s, MimiNode page) {
       s->set_property && ui_winui_tweak(tweaked, tweak, &s->set_property)
           ? "WinUI: Stretch UniformToFill fills the frame, cropping what "
             "doesn't fit."
-          : "This port doesn't set it here.";
+          : ui_no_winui();
 #elif defined(SHOWCASE_KDE)
   s->set_bool = (PFN_mimiSetQtBoolPropertyROP)ui_proc(
       tweaked, "mimiSetQtBoolPropertyROP");

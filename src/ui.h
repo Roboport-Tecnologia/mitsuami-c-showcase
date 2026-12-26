@@ -136,10 +136,14 @@ bool ui_appkit_tweak(MimiNode node,
 bool ui_qt_tweak(MimiNode node,
                  void (*tweak)(MimiNode node, void* native, void* user),
                  void* user);
-/* WinUI's: `native` is the node's UIElement (its IInspectable *). */
+/* WinUI's: `native` is the node's UIElement (its IInspectable *). False on
+   Win32's controls too: a library can have both, chosen as the app
+   starts. */
 bool ui_winui_tweak(MimiNode node,
                     void (*tweak)(MimiNode node, void* native, void* user),
                     void* user);
+/* An option's caption on Windows where ui_winui_tweak gave false. */
+const char* ui_no_winui(void);
 /* GTK's function `name`, or NULL without GTK: for a page's own tweak. */
 void* ui_gtk_function(const char* name);
 /* The function `name` of an extension the instance enabled, or NULL. */

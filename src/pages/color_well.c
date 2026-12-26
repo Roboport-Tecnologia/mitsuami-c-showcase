@@ -186,7 +186,7 @@ static void platform_option(Page* p, MimiNode page) {
   const char* about =
       p->winui && ui_winui_tweak(tweaked, corner_radius, &p->winui)
           ? "WinUI: a corner radius makes the button a pill."
-          : "This port doesn't set it here.";
+          : ui_no_winui();
 #elif defined(SHOWCASE_KDE)
   p->qt = (PFN_mimiSetQtBoolPropertyROP)ui_proc(tweaked,
                                                 "mimiSetQtBoolPropertyROP");

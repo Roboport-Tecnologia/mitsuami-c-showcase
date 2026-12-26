@@ -387,9 +387,23 @@ int main(void) {
                            MIMI_DEBUG_MESSAGE_SEVERITY_ERROR_BIT,
       .pfnUserCallback = ui_message,
   };
+  /* A library can have both of a platform's toolkits and choose as the app
+     starts. On Linux the pages' icons and options are chosen as they're
+     compiled, so only that toolkit will do. */
+  MimiToolkitSelectionInfo toolkits = {
+      .type = MIMI_TYPE_TOOLKIT_SELECTION_INFO,
+      .next = &messenger,
+      .allowedToolkits = MIMI_TOOLKIT_APPKIT_BIT | MIMI_TOOLKIT_WINUI_BIT |
+                         MIMI_TOOLKIT_WIN32_BIT |
+#if defined(SHOWCASE_KDE)
+                         MIMI_TOOLKIT_QT_BIT,
+#else
+                         MIMI_TOOLKIT_GTK_BIT,
+#endif
+  };
   MimiInstanceCreateInfo info = {
       .type = MIMI_TYPE_INSTANCE_CREATE_INFO,
-      .next = &messenger,
+      .next = &toolkits,
       .applicationInfo = {.id = "br.com.roboport.mitsuami.CShowcase",
                           .name = "mitsuami C showcase",
                           .apiVersion = MIMI_CURRENT_API_VERSION},

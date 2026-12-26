@@ -215,7 +215,7 @@ static void platform_option(PFN_mimiSetQtStringPropertyROP* qt,
   const char* about =
       *winui && ui_winui_tweak(tweaked, on_off, winui)
           ? "WinUI: OnContent and OffContent say On or Off beside the track."
-          : "This port doesn't set it here.";
+          : ui_no_winui();
 #elif defined(SHOWCASE_KDE)
   *qt = (PFN_mimiSetQtStringPropertyROP)ui_proc(tweaked,
                                                 "mimiSetQtStringPropertyROP");

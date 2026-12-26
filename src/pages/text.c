@@ -316,7 +316,7 @@ static void platform_option(PFN_mimiSetQtIntPropertyROP* qt,
   const char* about = *winui && ui_winui_tweak(tweaked, spaced, winui)
                           ? "WinUI: CharacterSpacing spreads the letters, in "
                             "thousandths of an em."
-                          : "This port doesn't set it here.";
+                          : ui_no_winui();
 #elif defined(SHOWCASE_KDE)
   *qt =
       (PFN_mimiSetQtIntPropertyROP)ui_proc(tweaked, "mimiSetQtIntPropertyROP");

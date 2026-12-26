@@ -208,7 +208,7 @@ static void platform_option(Page* p, MimiNode page) {
   const char* about = p->winui && ui_winui_tweak(tweaked, compact, &p->winui)
                           ? "WinUI: compact spin buttons show in a pop-up "
                             "while the box has focus."
-                          : "This port doesn't set it here.";
+                          : ui_no_winui();
 #elif defined(SHOWCASE_KDE)
   p->qt = (PFN_mimiSetQtBoolPropertyROP)ui_proc(tweaked,
                                                 "mimiSetQtBoolPropertyROP");

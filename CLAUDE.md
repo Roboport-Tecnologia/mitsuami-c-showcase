@@ -50,7 +50,11 @@ with its C helpers, `mitsuami_helpers.h`.
     `mimiGetQtObjectPropertyROP`.
   - WinUI: `ui_winui_tweak`, calling `mimiSetWinUiPropertyROP` (a XAML
     property by name, its value in XAML's syntax) and
-    `mimiMergeWinUiResourcesROP`.
+    `mimiMergeWinUiResourcesROP`. Windows' toolkit is chosen as the app
+    starts: `ui_winui_tweak` gives false on Win32, and the caption is then
+    `ui_no_winui()`; ask `mimiGetToolkit` for anything else only WinUI
+    needs. Linux's is chosen as the showcase is compiled (`SHOWCASE_KDE`),
+    and `src/main.c` allows no other.
 
   A tweak may make no `mimi*` call: look the extension's functions up
   with `ui_proc` while the page is built and hand them to it in the

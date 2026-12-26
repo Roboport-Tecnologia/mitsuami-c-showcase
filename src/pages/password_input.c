@@ -230,7 +230,7 @@ static void platform_option(PFN_mimiSetQtBoolPropertyROP* qt,
   const char* about = *winui && ui_winui_tweak(tweaked, asterisks, winui)
                           ? "WinUI: PasswordChar hides the text behind "
                             "asterisks instead of dots."
-                          : "This port doesn't set it here.";
+                          : ui_no_winui();
 #elif defined(SHOWCASE_KDE)
   *qt = (PFN_mimiSetQtBoolPropertyROP)ui_proc(tweaked,
                                               "mimiSetQtBoolPropertyROP");
