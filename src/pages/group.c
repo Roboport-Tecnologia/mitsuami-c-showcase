@@ -2,10 +2,8 @@
    groups, as each platform groups settings.
    - "Show headings" takes the headings away: the boxes stay, and their
      content moves up into the room the heading had.
-   - The CD drive's group has padding of the app's, on top of the
-     platform's margins.
    - a raw platform setting on the last group: GTK's activatable class,
-     AppKit's title at the bottom, Qt Quick's background hidden, WinUI's
+     AppKit's title under the card, Qt Quick's background hidden, WinUI's
      square corners (untested: only compiled). */
 
 #if defined(__APPLE__)
@@ -83,8 +81,7 @@ void page_group(Showcase* app, MimiNode parent) {
   MimiNode show = mimiSwitch(page, "Show headings", ui_on(headings, s));
   mimiSetChecked(show, MIMI_TRUE);
 
-  MimiNode cd = s->groups[0] =
-      mimiGroup(page, titles[0], .padding = mimiEdgesAll(UI_SP(SM)));
+  MimiNode cd = s->groups[0] = mimiGroup(page, titles[0]);
   MimiNode cd_row = ui_row(cd, MIMI_SPACING_MD);
   MimiNode cd_text = mimiColumn(cd_row, .grow = 1);
   ui_heading(cd_text, "Total Annihilation (1997)");
@@ -108,7 +105,7 @@ void page_group(Showcase* app, MimiNode parent) {
 #if defined(__APPLE__)
   const char* about =
       ui_appkit_tweak(option, tweak, NULL)
-          ? "AppKit: titlePosition puts the heading at the bottom of the box."
+          ? "AppKit: titlePosition puts the heading under the card."
           : "This port doesn't set it here.";
 #elif defined(_WIN32)
   s->set_property =
